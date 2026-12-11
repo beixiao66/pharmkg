@@ -6,8 +6,7 @@ import { isDirected, levelLabel, typeLabel } from '../labels'
 import EvidenceGraph from '../components/EvidenceGraph.vue'
 
 //: 一轮一个对象：{question, answer, meta}
-//: meta 里存接口返回的全部字段（意图、实体、Cypher、证据、忠实度…），
-//: 用于「展开看依据」——提案里承诺"每条回答都能展开看实际执行的 Cypher"。
+//: meta 里存接口返回的全部字段（意图、实体、Cypher、证据、忠实度…）。
 const turns = ref([])
 const q = ref('')
 const busy = ref(false)
@@ -73,6 +72,7 @@ async function refreshConversations() {
  */
 async function loadConversation(id) {
   convId.value = id
+  pinned.value = null
   try {
     // ⚠️ **必须显式传 limit**。后端默认值曾经是 6（= 3 轮），前端不带参数就
     //    只拿到最后 3 轮 —— 用户的第 4 轮之前**凭空消失**，界面上没有任何提示
@@ -112,6 +112,7 @@ async function newConversation() {
     const { data } = await api.post('/conversations', { title: '' })
     convId.value = data.id
     turns.value = []
+    pinned.value = null
     await refreshConversations()
   } catch (e) {
     ElMessage.error('新建会话失败：' + humanizeError(e))
@@ -156,7 +157,8 @@ async function send() {
     })
     turns.value.push({ question: text, answer: data.answer, meta: data })
     q.value = ''
-    await persist(text, data)      // 落库（失败静默，不打断体验）
+    pinned.value = null      // 新问题 → 右栏跟到最新一轮
+    await persist(text, data) // 落库（失败静默，不打断体验）
   } catch (e) {
     ElMessage.error('提问失败：' + humanizeError(e))
   } finally {
@@ -166,9 +168,10 @@ async function send() {
 
 /** 把 `/ask` 返回的证据（原始图结构）适配成 EvidenceGraph 要的形状。
  *
- *  ⚠️ 边标签要翻成人话：证据里的 `type` 是关系类型的英文名
- *  （`INTERACTS_WITH`），用户实测截图里边上就显示着这串大写——
- *  那是给开发者看的。有 `level` 属性时优先显示「相互作用（高风险）」这种。
+ *  ⚠️ 边标签只放关系类型（「相互作用」），**不拼等级**。
+ *    上一版拼成「相互作用（高风险）」，9 个字在 440px 的证据栏里
+ *    会把第一环半径顶到 199，两个节点直接被推出画布。
+ *    等级已经由答案顶部的印章和右栏的「等级」一行表达，边上不必重复。
  */
 function asGraph(ev) {
   if (!ev || !ev.nodes) return { nodes: [], edges: [] }
@@ -177,16 +180,12 @@ function asGraph(ev) {
     label: n.name,
     type: n.label || (n.labels && n.labels[0]) || 'Node',
   }))
-  const edges = (ev.edges || []).filter((e) => e.from && e.to).map((e) => {
-    const t = typeLabel(e.type)
-    const lv = levelLabel((e.props || {}).level)
-    return {
-      source: e.from, target: e.to,
-      label: lv ? `${t}（${lv}）` : t,
-      // 无向关系（相互作用）不画箭头；有方向的（禁忌/推荐用药）才画
-      directed: isDirected(e.type),
-    }
-  })
+  const edges = (ev.edges || []).filter((e) => e.from && e.to).map((e) => ({
+    source: e.from, target: e.to,
+    label: typeLabel(e.type),
+    // 无向关系（相互作用）不画箭头；有方向的（禁忌/推荐用药）才画
+    directed: isDirected(e.type),
+  }))
   return { nodes, edges }
 }
 
@@ -198,6 +197,81 @@ const STEP_HINT = {
   执行失败: '查询执行出错，已中止（不会拿不完整的结果凑答案）。',
   超条数上限: '查询返回行数超过上限，已拒绝以免拖垮服务。',
 }
+
+// ── 右栏：证据常驻 ────────────────────────────────────────────
+//:
+//: 为什么把证据从"答案下方的折叠"搬到右栏：
+//:   这个系统的卖点是**每条回答都能回到具体的边**，而折叠意味着"默认不看"。
+//:   上一版用户要展开才能看见 Cypher 和子图——最该被看见的东西藏在最深的交互里。
+//:   放到右栏后，证据与答案同屏，不用任何操作就知道"它凭什么这么说"。
+//:
+//: 右栏显示哪一轮：优先**用户点过的那一轮**（pinned），否则跟最新一轮。
+//: 这样翻历史时不会因为点了别的轮次而失去上下文。
+const pinned = ref(null)
+const eviIdx = computed(() => {
+  if (pinned.value !== null && turns.value[pinned.value]) return pinned.value
+  for (let i = turns.value.length - 1; i >= 0; i -= 1) {
+    if (turns.value[i].meta) return i
+  }
+  return null
+})
+const evi = computed(() => (eviIdx.value === null
+  ? null
+  : { i: eviIdx.value, t: turns.value[eviIdx.value] }))
+
+function pin(i) { pinned.value = pinned.value === i ? null : i }
+
+/** 这一轮里最高的一档严重程度 → 决定答案顶部盖哪枚章。
+ *  只从证据边的 `props.level` 取，不从答案文本里猜。 */
+const LEVEL_ORDER = ['Major', 'Moderate', 'Minor', 'Unknown']
+function levelOf(t) {
+  const edges = (t.meta && t.meta.evidence && t.meta.evidence.edges) || []
+  for (const lv of LEVEL_ORDER) {
+    if (edges.some((e) => (e.props || {}).level === lv)) return lv
+  }
+  return ''
+}
+function stampClass(lv) {
+  if (lv === 'Major') return 'ph-stamp--danger'
+  if (lv === 'Moderate') return 'ph-stamp--warn'
+  return 'ph-stamp--muted'
+}
+
+//: 证据的"体量"与出处。
+//: 为什么单独算这四项：**它们不依赖入库**
+//:   —— row_count / rows_preview 是当时的查询结果，没持久化；
+//:   而节点数、关系数、等级、来源都在 evidence 里，翻历史也一定拿得到。
+//: 上一版右栏只有"命中行数 / 忠实度"两行，翻到历史轮次就全变成"未入库"，
+//: 一整栏看起来像坏了。
+const eviFacts = computed(() => {
+  const t = evi.value && evi.value.t
+  const meta = (t && t.meta) || {}
+  const ev = meta.evidence || {}
+  const nodes = ev.nodes || []
+  const edges = ev.edges || []
+  const lv = levelOf(t || {})
+  const src = edges.map((e) => (e.props || {}).source).filter(Boolean)[0] || ''
+  return {
+    nodes: nodes.length,
+    edges: edges.length,
+    level: lv ? `${levelLabel(lv)} ${lv}` : '—',
+    source: sourceLabel(src),
+  }
+})
+
+//: 数据来源只翻这三个——图谱里只有它们三种写法，其余原样显示不硬翻。
+const SOURCE_CN = { ddinter: 'DDInter', insert: '说明书抽取', opencmkg: 'OpenCMKG' }
+function sourceLabel(s) {
+  if (!s) return '—'
+  return SOURCE_CN[String(s).toLowerCase()] || s
+}
+
+const faithfulText = computed(() => {
+  const meta = evi.value && evi.value.t && evi.value.t.meta
+  if (!meta) return '忠实度 —'
+  if (meta.faithful === false) return '忠实度 未通过'
+  return meta.restored ? '忠实度 未保存' : '忠实度 通过'
+})
 </script>
 
 <template>
@@ -213,113 +287,141 @@ const STEP_HINT = {
           <el-option v-for="c in convs" :key="c.id" :value="c.id"
                      :label="`${c.title || '会话 ' + c.id}（${c.message_count}）`" />
         </el-select>
-        <el-button size="small" type="primary" plain data-test="new-conv"
+        <el-button size="small" plain data-test="new-conv"
                    @click="newConversation">新对话</el-button>
       </div>
     </header>
 
-    <!-- 消息区：可滚动，向上生长 -->
-    <div ref="scroller" class="ask__stream">
-      <div v-if="!turns.length" class="ask__empty">
-        <p class="ask__emptyTitle">问一句试试</p>
-        <p class="ask__emptySub">
-          系统只依据图谱作答——查不到会明确拒答，不会用常识硬编。
+    <div class="ask__body">
+      <!-- 左：对话 -->
+      <div ref="scroller" class="ask__stream">
+        <div v-if="!turns.length" class="ask__empty">
+          <p class="ask__emptyTitle">问一句试试</p>
+          <p class="ask__emptySub">
+            系统只依据图谱作答——查不到会明确拒答，不会用常识硬编。
+          </p>
+          <div class="ask__examples">
+            <button v-for="ex in EXAMPLES" :key="ex" type="button"
+                    class="ask__example" @click="useExample(ex)">
+              <span>{{ ex }}</span><b aria-hidden="true">→</b>
+            </button>
+          </div>
+        </div>
+
+        <div v-for="(t, i) in turns" :key="i" class="ask__turn" :data-test="`turn-${i}`">
+          <div class="ask__q"><span>{{ t.question }}</span></div>
+
+          <div class="ask__a" :class="{ 'is-pinned': eviIdx === i }">
+            <div class="ask__aTop">
+              <!-- 章：只从证据边上的 level 推导，推导不出就不盖章 -->
+              <span v-if="levelOf(t)" class="ph-stamp" :class="stampClass(levelOf(t))"
+                    data-test="answer-level">{{ levelLabel(levelOf(t)) }} {{ levelOf(t) }}</span>
+              <span v-if="t.meta && t.meta.faithful === false"
+                    class="ph-stamp ph-stamp--warn">忠实度未过</span>
+              <button v-if="t.meta" type="button" class="ask__pin"
+                      :class="{ on: eviIdx === i }"
+                      :data-test="`pin-${i}`" @click="pin(i)">
+                {{ eviIdx === i ? '右栏在看这一轮' : '在右栏看依据' }}
+              </button>
+            </div>
+
+            <div class="ask__text" :data-test="`answer-${i}`">{{ t.answer || '…' }}</div>
+
+            <!-- 多轮改写：改写后和原问题不同才显示，否则是噪音 -->
+            <p v-if="t.meta && t.meta.rewritten && t.meta.rewritten !== t.question"
+               class="ask__rewritten" data-test="rewritten">
+              改写为：{{ t.meta.rewritten }}
+            </p>
+
+            <div v-if="t.meta && !t.meta.restored" class="ask__tags">
+              <span>意图 {{ t.meta.intent || '—' }}</span>
+              <span v-for="e in t.meta.entities" :key="e">{{ e }}</span>
+              <span data-test="row-count">命中 {{ t.meta.row_count }} 行</span>
+            </div>
+            <!-- 从库里恢复的轮次没有 intent/entities/row_count（未持久化），如实说明 -->
+            <p v-else-if="t.meta" class="ask__restored">
+              从历史记录恢复，意图与实体当时未保存
+            </p>
+
+            <p v-if="t.meta && STEP_HINT[t.meta.step]" class="ph-hint ask__step">
+              {{ STEP_HINT[t.meta.step] }}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 右：依据（常驻）。这一栏是本轮改版的主角 -->
+      <aside class="ask__evi" aria-label="这一轮的依据">
+        <div class="ask__eviHead">
+          <span class="ask__eviLabel">依据</span>
+          <span class="ask__eviRound">{{ evi ? `第 ${evi.i + 1} 轮` : '尚无' }}</span>
+        </div>
+
+        <template v-if="evi && evi.t.meta">
+          <EvidenceGraph v-if="evi.t.meta.evidence" :graph="asGraph(evi.t.meta.evidence)" />
+          <p v-else class="ph-muted">这一轮没有可画的证据子图（可能是拒答或需要澄清）。</p>
+
+          <!-- 四行"体量 + 出处"：翻历史也拿得到，不会变成一片"未入库" -->
+          <div class="ask__eviRows">
+            <div><span>节点</span><b>{{ eviFacts.nodes }}</b></div>
+            <div><span>关系</span><b>{{ eviFacts.edges }}</b></div>
+            <div><span>等级</span><b>{{ eviFacts.level }}</b></div>
+            <div><span>来源</span><b>{{ eviFacts.source }}</b></div>
+          </div>
+
+          <!-- 这两项是"当时那次查询"的结果，没入库就如实说，不装成 0 -->
+          <div class="ask__eviChips">
+            <span v-if="evi.t.meta.row_count !== undefined && evi.t.meta.row_count !== null">
+              命中 {{ evi.t.meta.row_count }} 行
+            </span>
+            <span v-else>命中行数未保存</span>
+            <span>{{ faithfulText }}</span>
+          </div>
+
+          <p class="ask__eviLabel">实际执行的 CYPHER</p>
+          <pre class="ask__code" data-test="cypher">{{ evi.t.meta.cypher || '（未生成）' }}</pre>
+
+          <!-- ⚠️ 恢复出来的轮次**没有** rows_preview（未入库）。宁可明说"没保存"，
+               也不要留半截空壳。
+               （为什么不去补存：那 20 行原始数据体积大，而答案已经是对它的解读；
+                更关键的是图谱若变了，会出现"旧行配新答案"的不一致。） -->
+          <p v-if="evi.t.meta.restored" class="ph-muted">
+            「命中结果」当时没有保存，所以这里没有表格；答案正文、Cypher 与证据子图都已保存。
+          </p>
+          <details v-else-if="evi.t.meta.rows_preview" class="ask__rows">
+            <summary>命中结果（最多 20 行）</summary>
+            <pre>{{ JSON.stringify(evi.t.meta.rows_preview, null, 1) }}</pre>
+          </details>
+        </template>
+
+        <p v-else class="ask__eviEmpty">
+          提问之后，这一栏会显示答案背后的子图、Cypher 与命中行数——
+          不用展开任何折叠，就能看到结论是怎么来的。
         </p>
-        <div class="ask__examples">
-          <button v-for="ex in EXAMPLES" :key="ex" type="button"
-                  class="ask__example" @click="useExample(ex)">
-            <span>{{ ex }}</span><b aria-hidden="true">→</b>
-          </button>
-        </div>
-      </div>
-
-      <div v-for="(t, i) in turns" :key="i" class="ask__turn" :data-test="`turn-${i}`">
-        <div class="ask__q"><span>{{ t.question }}</span></div>
-
-        <div class="ask__a">
-          <div class="ask__text" :data-test="`answer-${i}`">{{ t.answer || '…' }}</div>
-
-          <!-- 多轮改写：改写后和原问题不同才显示，否则是噪音 -->
-          <p v-if="t.meta && t.meta.rewritten && t.meta.rewritten !== t.question"
-             class="ask__rewritten" data-test="rewritten">
-            改写为：{{ t.meta.rewritten }}
-          </p>
-
-          <div v-if="t.meta && !t.meta.restored" class="ask__tags">
-            <el-tag size="small">意图：{{ t.meta.intent || '—' }}</el-tag>
-            <el-tag v-for="e in t.meta.entities" :key="e" size="small" type="success">
-              {{ e }}
-            </el-tag>
-            <el-tag size="small" type="warning" data-test="row-count">
-              命中 {{ t.meta.row_count }} 行
-            </el-tag>
-            <el-tag v-if="t.meta.faithful === false" size="small" type="danger">
-              ⚠️ 忠实度检查未过
-            </el-tag>
-          </div>
-          <!-- 从库里恢复的轮次没有 intent/entities/row_count（未持久化），如实说明 -->
-          <p v-else-if="t.meta" class="ask__restored">
-            历史记录（意图/实体/命中行数未持久化，故不显示）
-          </p>
-
-          <el-alert v-if="t.meta && STEP_HINT[t.meta.step]" type="info" :closable="false"
-                    class="ask__alert" :title="STEP_HINT[t.meta.step]" />
-
-          <!-- 可解释性：Cypher 与结果都在折叠里 -->
-          <el-collapse v-if="t.meta" class="ask__more">
-            <el-collapse-item title="查看依据（实际执行的 Cypher 与命中结果）"
-                              :name="'d' + i" :data-test="`details-${i}`">
-              <div class="ask__code">
-                <p>实际执行的 Cypher：</p>
-                <pre data-test="cypher">{{ t.meta.cypher || '（未生成）' }}</pre>
-
-                <!-- ⚠️ 恢复出来的轮次**没有** row_count / rows_preview（未入库）。
-                     原来这里照旧渲染，于是显示成「命中结果（共  行…）」加一个空表格，
-                     用户会以为是系统坏了。**宁可明说"没保存"，也不要留半截空壳。**
-                     （为什么不去补存：那 20 行原始数据体积大，而答案已经是对它的解读；
-                      更关键的是图谱若变了，会出现"旧行配新答案"的不一致。） -->
-                <p v-if="t.meta.restored" class="ask__codeNote" data-test="rows-not-saved">
-                  这一轮是从历史记录恢复的：「命中结果」当时没有入库，所以这里没有表格。
-                  答案正文、Cypher 与证据子图都已保存。
-                </p>
-                <template v-else>
-                  <p>命中结果（共 {{ t.meta.row_count }} 行，最多显示 20 行）：</p>
-                  <pre>{{ JSON.stringify(t.meta.rows_preview, null, 1) }}</pre>
-                </template>
-              </div>
-            </el-collapse-item>
-          </el-collapse>
-
-          <div v-if="t.meta && t.meta.evidence" class="ask__graph">
-            <EvidenceGraph :graph="asGraph(t.meta.evidence)" />
-          </div>
-        </div>
-      </div>
+      </aside>
     </div>
 
-    <!-- 输入区：固定在底部（聊天界面的常规形态） -->
+    <!-- 输入区：固定在底部 -->
     <div class="ask__composer">
-      <el-input v-model="q" type="textarea" resize="none"
-                :autosize="{ minRows: 1, maxRows: 5 }"
-                placeholder="问一句，例如：卡维地洛和依度沙班能一起吃吗？"
-                data-test="ask-q" :disabled="busy"
-                @keydown.enter.exact.prevent="send" />
-      <div class="ask__composerRow">
-        <span class="ph-muted">
-          多轮：接着问「它和依度沙班能一起吃吗？」——系统会把「它」补成上文提到的药名。
-          图谱数据仅供参考，不能替代医生或药师的判断。
-        </span>
+      <div class="ask__composerBox">
+        <el-input v-model="q" type="textarea" resize="none"
+                  :autosize="{ minRows: 1, maxRows: 5 }"
+                  placeholder="问一句，例如：卡维地洛和依度沙班能一起吃吗？"
+                  data-test="ask-q" :disabled="busy"
+                  @keydown.enter.exact.prevent="send" />
         <el-button type="primary" :loading="busy" data-test="ask-send"
                    @click="send">提问</el-button>
       </div>
+      <p class="ask__hint">
+        多轮：接着问「它和依度沙班能一起吃吗？」——系统会把「它」补成上文提到的药名。
+        图谱数据仅供参考，不能替代医生或药师的判断。
+      </p>
     </div>
   </div>
 </template>
 
 <style scoped>
-/* 聊天布局的骨架：
-   标题（自动高）→ 消息区（flex:1，可滚）→ 输入区（自动高，贴底）。
-   整体高度吃满内容区：减去 .main__inner 上下各 24px 的内边距。 */
+/* 三行骨架：标题（自动高）→ 对话/证据（flex:1）→ 输入区（贴底） */
 .ask {
   display: flex;
   flex-direction: column;
@@ -329,18 +431,28 @@ const STEP_HINT = {
 .ask > .ph-page { flex: none; }
 
 .ask__convs { display: flex; align-items: center; gap: var(--ph-s2); }
-.ask__convSel { width: 220px; }
+.ask__convSel { width: 210px; }
 
-/* ── 消息区 ─────────────────────────────────────────────── */
-.ask__stream {
+/* ── 主体：左对话 / 右依据 ─────────────────────────────── */
+.ask__body {
   flex: 1 1 auto;
   min-height: 0;
+  display: grid;
+  /* 证据栏 440：340 只放得下两三个节点，遇到"类风湿关节炎 14 个推荐药"
+     这种邻域就挤成一团还溢出。加宽的 100px 全部给图。 */
+  grid-template-columns: minmax(0, 1fr) 440px;
+  gap: 22px;
+  padding-top: var(--ph-s2);
+}
+
+.ask__stream {
+  min-height: 0;
   overflow-y: auto;
-  padding: var(--ph-s2) var(--ph-s1) var(--ph-s4);
+  padding-right: var(--ph-s1);
   scroll-behavior: smooth;
 }
 
-/* 空态：欢迎语 + 三个示例卡，垂直居中 */
+/* 空态：欢迎语 + 三个示例，垂直居中 */
 .ask__empty {
   height: 100%;
   display: flex; flex-direction: column;
@@ -350,7 +462,7 @@ const STEP_HINT = {
 }
 .ask__emptyTitle {
   margin: 0 0 var(--ph-s2);
-  font-size: 20px; font-weight: 700; color: var(--ph-ink);
+  font-size: 19px; font-weight: 700; color: var(--ph-ink);
 }
 .ask__emptySub {
   margin: 0 0 var(--ph-s5);
@@ -359,97 +471,190 @@ const STEP_HINT = {
 }
 .ask__examples {
   display: grid; gap: var(--ph-s2);
-  width: 100%; max-width: 460px;
+  width: 100%; max-width: 440px;
 }
 .ask__example {
   appearance: none;
   display: flex; align-items: center; justify-content: space-between;
   gap: var(--ph-s3);
-  padding: var(--ph-s3) var(--ph-s4);
+  padding: 10px var(--ph-s4);
   border: 1px solid var(--ph-line);
-  border-radius: 10px;
+  border-radius: var(--ph-radius);
   background: var(--ph-surface);
   color: var(--ph-ink);
-  font-family: inherit; font-size: 13.5px;
+  font-family: inherit; font-size: 13px;
   text-align: left; cursor: pointer;
-  transition: border-color .16s ease, box-shadow .16s ease, transform .16s ease;
+  transition: border-color .15s ease, color .15s ease;
 }
-.ask__example:hover {
-  border-color: var(--ph-brand);
-  box-shadow: 0 4px 14px rgba(29, 78, 216, .10);
-}
+.ask__example:hover { border-color: var(--ph-brand); color: var(--ph-brand); }
 .ask__example b { color: var(--ph-brand); font-weight: 600; }
 
 /* ── 一轮问答：问右、答左 ───────────────────────────────── */
 .ask__turn { margin-bottom: var(--ph-s5); }
+
+/* 问题：描边浅底，不抢答案的位置 */
 .ask__q { display: flex; justify-content: flex-end; margin-bottom: var(--ph-s3); }
 .ask__q span {
   max-width: 78%;
-  padding: 10px 14px;
-  border-radius: 14px 14px 4px 14px;
-  background: var(--ph-brand);
-  color: #fff;
-  font-size: 14px; line-height: 1.65;
-}
-.ask__a {
-  max-width: 92%;
-  padding: var(--ph-s4);
+  padding: 8px 13px;
   border: 1px solid var(--ph-line);
-  border-radius: 4px 14px 14px 14px;
+  border-radius: var(--ph-radius);
   background: var(--ph-surface);
+  color: var(--ph-ink-2);
+  font-size: 13px; line-height: 1.65;
 }
+
+/* 答案：左侧 2px 竖线＝批注。竖线变深表示"右栏正在看这一轮" */
+.ask__a {
+  border-left: 2px solid var(--ph-line);
+  padding-left: var(--ph-s4);
+  transition: border-color .15s ease;
+}
+.ask__a.is-pinned { border-left-color: var(--ph-brand); }
+
+.ask__aTop {
+  display: flex; align-items: center; gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  min-height: 26px;
+}
+.ask__pin {
+  appearance: none; cursor: pointer;
+  margin-left: auto;
+  padding: 2px 8px;
+  border: 1px solid var(--ph-line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ph-ink-3);
+  font-family: inherit; font-size: 11.5px;
+}
+.ask__pin:hover { border-color: var(--ph-brand); color: var(--ph-brand); }
+.ask__pin.on {
+  border-color: var(--ph-brand); color: var(--ph-brand);
+  background: var(--ph-brand-soft);
+}
+
 .ask__text {
   white-space: pre-wrap;
-  font-size: 14px; line-height: 1.75;
+  font-size: 14px; line-height: 1.85;
   color: var(--ph-ink);
 }
 .ask__rewritten { margin: var(--ph-s2) 0 0; font-size: 12px; color: var(--ph-ink-3); }
 .ask__restored { margin: var(--ph-s2) 0 0; font-size: 12px; color: var(--ph-ink-3); }
+
+/* 标签：描边小方块，不用药丸形——药丸是"状态"，这些是"检索到的字段" */
 .ask__tags {
-  display: flex; flex-wrap: wrap; gap: 6px;
+  display: flex; flex-wrap: wrap; gap: 5px;
   margin-top: var(--ph-s3);
 }
-.ask__alert { margin-top: var(--ph-s3); }
-.ask__more { margin-top: var(--ph-s3); }
-.ask__code { font-size: 12px; color: var(--ph-ink-2); }
-.ask__code p { margin: var(--ph-s2) 0 4px; }
-.ask__codeNote {
-  margin: var(--ph-s3) 0 0;
-  padding: var(--ph-s2) var(--ph-s3);
-  border-radius: 8px;
-  background: #f8fafc;
+.ask__tags span {
+  padding: 2px 7px;
   border: 1px solid var(--ph-line);
+  border-radius: 3px;
+  font-size: 11.5px;
   color: var(--ph-ink-2);
-  line-height: 1.7;
 }
-.ask__code pre {
+.ask__step { margin-top: var(--ph-s3); }
+
+/* ── 依据栏 ─────────────────────────────────────────────── */
+.ask__evi {
+  min-height: 0;
+  overflow-y: auto;
+  border-left: 1px solid var(--ph-line);
+  padding-left: var(--ph-s5);
+  display: flex; flex-direction: column; gap: 10px;
+}
+.ask__eviHead {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: var(--ph-s2);
+}
+.ask__eviLabel {
   margin: 0;
-  padding: var(--ph-s2);
-  border-radius: 6px;
-  background: #f5f7fa;
-  overflow: auto;
-  font-size: 12px;
+  font-size: 10.5px; font-weight: 600;
+  letter-spacing: .16em;
+  color: var(--ph-ink-3);
 }
-.ask__graph { margin-top: var(--ph-s3); }
+.ask__eviRound { font-size: 11.5px; color: var(--ph-ink-3); }
+.ask__eviRows {
+  border-top: 1px solid var(--ph-line);
+  margin-top: var(--ph-s1);
+}
+.ask__eviRows div {
+  display: flex; align-items: baseline; justify-content: space-between;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--ph-line);
+  font-size: 12px; color: var(--ph-ink-2);
+}
+.ask__eviRows b { font-size: 12.5px; color: var(--ph-ink); font-weight: 650; }
+.ask__eviChips { display: flex; flex-wrap: wrap; gap: 5px; }
+.ask__eviChips span {
+  padding: 2px 7px;
+  border: 1px solid var(--ph-line);
+  border-radius: 3px;
+  font-size: 11px;
+  color: var(--ph-ink-3);
+}
+.ask__eviEmpty {
+  margin: var(--ph-s2) 0 0;
+  font-size: 12px; line-height: 1.8; color: var(--ph-ink-3);
+}
+
+.ask__code {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #f5f5f2;
+  color: var(--ph-ink-2);
+  font-family: var(--ph-mono);
+  font-size: 11.5px; line-height: 1.7;
+  /* 右栏只有 340px，Cypher 必然超出。
+     让它在栏内折行，而不是横向滚动——横向滚动条会挡住最后半行。 */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ask__rows summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  color: var(--ph-ink-2);
+  padding: 4px 0;
+}
+.ask__rows pre {
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #f5f5f2;
+  font-family: var(--ph-mono);
+  font-size: 11px; line-height: 1.65;
+  color: var(--ph-ink-2);
+  max-height: 240px;
+  overflow: auto;
+}
 
 /* ── 输入区 ─────────────────────────────────────────────── */
 .ask__composer {
   flex: none;
   padding-top: var(--ph-s3);
+  margin-top: var(--ph-s3);
   border-top: 1px solid var(--ph-line);
-  background: var(--ph-page);
 }
-.ask__composerRow {
-  display: flex; align-items: center; gap: var(--ph-s3);
-  margin-top: var(--ph-s2);
+.ask__composerBox { display: flex; align-items: flex-end; gap: var(--ph-s2); }
+.ask__hint {
+  margin: var(--ph-s2) 0 0;
+  font-size: 11px; line-height: 1.7;
+  color: var(--ph-ink-3);
 }
-.ask__composerRow .ph-muted { flex: 1 1 auto; }
 
+/* 窄屏：依据栏沉到对话下面 */
 @media (max-width: 900px) {
   .ask { height: calc(100vh - var(--ph-s4) * 2); }
+  .ask__body { grid-template-columns: minmax(0, 1fr); gap: var(--ph-s4); }
+  .ask__evi {
+    border-left: 0;
+    border-top: 1px solid var(--ph-line);
+    padding: var(--ph-s4) 0 0;
+  }
   .ask__convSel { width: 150px; }
-  .ask__a { max-width: 100%; }
   .ask__q span { max-width: 88%; }
-  .ask__composerRow .ph-muted { display: none; }
+  .ask__hint { display: none; }
 }
 </style>

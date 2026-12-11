@@ -36,16 +36,20 @@ const summary = ref('')
 const canvasH = ref(340)
 let graph = null
 
-const COLOR = {
-  Drug: '#409eff',
-  Disease: '#67c23a',
-  Population: '#f0a020',
-  Symptom: '#909399',
-  default: '#b1b3b8',
+//: 节点用「浅底 + 深边 + 深字」，不是实色块。
+//: 实色块在浅画布上像一排按钮，五个以上就糊成色带；浅底卡片更像标签，
+//: 文字压在上面读得清——和设计样张里那两个药名块是同一个形制。
+//: ⚠️ canvas 吃不到 CSS 变量，这里只能写十六进制；改 theme.css 主色时同步这几个值。
+const NODE_COLOR = {
+  Drug: { bg: '#e9eff6', line: '#1a3a5c', text: '#16202b' },
+  Disease: { bg: '#e7efe9', line: '#3f6f50', text: '#1d3325' },
+  Population: { bg: '#f7eedc', line: '#96652a', text: '#3a2a15' },
+  Symptom: { bg: '#eef0f2', line: '#98a1ad', text: '#3d454e' },
+  default: { bg: '#f2f1ee', line: '#c3bfb7', text: '#3d454e' },
 }
-const LEVEL_COLOR = { Major: '#c0392b', Moderate: '#e67e22', Minor: '#95a5a6' }
+const LEVEL_COLOR = { Major: '#a82f27', Moderate: '#96601b', Minor: '#98a1ad' }
 
-const FONT = 11
+const FONT = 11.5
 const CHAR_W = 13
 const NODE_H = 28
 const MAX_LABEL = 12
@@ -55,12 +59,26 @@ const GAP = 18
 /** 每环之间的径向间距 */
 const RING_GAP = 74
 
-function shortLabel(s) {
+//: 窄容器（问答页右栏 340px）要用另一套参数：
+//:   环形布局的宽度需求 ≈ 2R + 节点宽，而 R 又要给边标签让位。
+//:   在 340px 里还按 180px 的节点宽 + 9 字边标签算，R 会到 199——
+//:   左右两个节点直接落到画布外（实测：三节点的图只看得见中心那一个）。
+//:   所以窄容器下：标签截到 7 字、节点最宽 104、环间距收到 56、不画边标签。
+//: 证据栏从 340 加到 440 后，普通两三个节点的图可以用"宽"的那套参数；
+//: 真正卡住的是**节点数**：14 个推荐药连成一圈，即使 440px 也放不下，
+//: 必须把节点缩窄（5 字 / 78px）并关掉边标签，否则压缩后横向重叠。
+const NARROW_W = 380
+const NARROW_LABEL = 5
+const NARROW_NODE_W = 78
+const NARROW_RING_GAP = 56
+const COMPACT_NODES = 7
+
+function shortLabel(s, max = MAX_LABEL) {
   if (!s) return ''
-  return s.length > MAX_LABEL ? s.slice(0, MAX_LABEL) + '…' : s
+  return s.length > max ? s.slice(0, max) + '…' : s
 }
-function nodeWidth(label) {
-  return Math.min(180, Math.max(56, shortLabel(label).length * CHAR_W + 18))
+function nodeWidth(label, maxChars = MAX_LABEL, cap = 180) {
+  return Math.min(cap, Math.max(56, shortLabel(label, maxChars).length * CHAR_W + 18))
 }
 
 function pick(src) {
@@ -101,7 +119,7 @@ function _hasOverlap(pos, widths) {
   return false
 }
 
-function layout(nodes, hubId, widths, W, minFirstRing = 0) {
+function layout(nodes, hubId, widths, W, minFirstRing = 0, ringGap = RING_GAP) {
   const pos = new Map()
   const cx = W / 2
   const rest = nodes.filter((n) => n.id !== hubId)
@@ -110,7 +128,7 @@ function layout(nodes, hubId, widths, W, minFirstRing = 0) {
   let idx = 0
   const rings = []
   while (idx < rest.length) {
-    const base = 60 + ring * RING_GAP
+    const base = 60 + ring * ringGap
     // ⚠️ **第一环要额外让位给边标签**。
     //    实测：两节点的图里，环半径 134 − 两个半宽 ≈ 只有 57px 的空隙，
     //    而标签「相互作用（高风险）」约 95px，两边都被节点压住，只看得见中间几个字。
@@ -160,6 +178,38 @@ function layout(nodes, hubId, widths, W, minFirstRing = 0) {
       if (!_hasOverlap(pos, widths)) break
       scale *= 1.12
     }
+    // ⚠️ 最后一道兜底：环放大后若左右仍超出画布，按 x 方向收回来。
+    //    只会出现在容器特别窄的时候；宁可节点挤一点，也不能让一半图落在画布外
+    //    （实测：340px 的右栏里，三个节点的图只看得见中心那一个）。
+    let maxOff = 0
+    for (const [id, p] of pos) {
+      maxOff = Math.max(maxOff, Math.abs(p.x - cx) + (widths.get(id) || 60) / 2)
+    }
+    const limit = W / 2 - 4
+    if (maxOff > limit) {
+      const k = limit / maxOff
+      for (const p of pos.values()) p.x = cx + (p.x - cx) * k
+    }
+
+    // ⚠️ 收紧纵向：环形布局按"整圈"算高度，但节点常常只占中间一条水平线
+    //    （两个外圈节点正好在 0° 和 180°）。不收紧的话，
+    //    340px 宽的右栏里会留出一大块上下空白，把 Cypher 挤到看不见。
+    //    pad 取 36 而不是 14：第一环的边标签在线上方 18px，得给它留位置。
+    if (pos.size) {
+      let minY = Infinity
+      let maxY = -Infinity
+      for (const p of pos.values()) {
+        minY = Math.min(minY, p.y)
+        maxY = Math.max(maxY, p.y)
+      }
+      const pad = NODE_H / 2 + 30
+      const top = minY - pad
+      const bottom = maxY + pad
+      if (bottom - top < H) {
+        for (const p of pos.values()) p.y -= top
+        H = bottom - top
+      }
+    }
     return { pos, H }
 }
 
@@ -180,8 +230,6 @@ async function draw() {
     graph = null
     return
   }
-
-  const widths = new Map(rawNodes.map((n) => [n.id, nodeWidth(n.label || n.id)]))
 
   // ⚠️ **外层节点按类型聚簇**，而不是按度数随意排。
   //    图谱浏览给的是"整个邻域"：一个中心 + 药物/疾病/食物/科室混在一起，
@@ -215,13 +263,29 @@ async function draw() {
   //    实测教训：`v-show` 隐藏时是 0；而卡片刚 patch 完时可能量到几十像素——
   //    不是 0，所以"只判 0"的兜底不会触发，G6 画布就只有几十像素宽，
   //    节点全被裁到框外，**页面显示为一块空框**（两节点那张图就是这样）。
-  //    所以这里给一个**下界** 400，并把实测值写进摘要行（UI 上可见），
-  //    下次出问题不用再猜。
+  //    下界从 400 降到 260：问答页的证据栏只有 340px 宽，
+  //    卡在 400 会让画布撑破容器、右侧被裁掉一截。
   const measured = el.clientWidth || 0
-  const W = Math.max(400, measured)
+  const W = Math.max(260, measured)
+  const compact = W < NARROW_W || rawNodes.length > COMPACT_NODES
 
-  // 边标签只在边少时画（多则挤成一团）；画标签时第一环半径要给它让位
-  const showEdgeLabels = rawEdges.length <= MAX_LABELED_EDGES
+  //: 节点宽度要在量到画布宽度之后再算——窄容器要用更小的截断与上限，
+  //: 否则环半径会大到把外圈节点推出画布。
+  const widths = new Map(rawNodes.map((n) => [
+    n.id,
+    nodeWidth(n.label || n.id,
+      compact ? NARROW_LABEL : MAX_LABEL,
+      compact ? NARROW_NODE_W : 180),
+  ]))
+
+  // 枢纽的名字要给完整一点：它通常就是这一问的主语（"类风湿关节炎"7 个字）。
+  // 外圈节点截到 5 字还能靠图例和答案补，中心被截断会让整张图说不清在讲什么。
+  if (compact && hubId) {
+    widths.set(hubId, Math.min(Math.max(widths.get(hubId) || 0, 7 * CHAR_W + 18), W - 32))
+  }
+
+  // 边标签只在"边少 + 画布够宽"时画：窄栏里边标签会把第一环撑爆
+  const showEdgeLabels = rawEdges.length <= MAX_LABELED_EDGES && !compact
   const maxLabelChars = showEdgeLabels
     ? rawEdges.reduce((m, e) => Math.max(m, (e.label || '').length), 0)
     : 0
@@ -230,7 +294,8 @@ async function draw() {
   const maxHalfW = Math.max(...widths.values()) / 2
   const minFirstRing = showEdgeLabels ? maxHalfW * 2 + labelW : 0
 
-  const { pos, H } = layout(rawNodes, hubId, widths, W, minFirstRing)
+  const { pos, H } = layout(rawNodes, hubId, widths, W, minFirstRing,
+    compact ? NARROW_RING_GAP : RING_GAP)
   canvasH.value = H
 
   // 摘要 + 截断说明（图形放弃的细节由文字承担）
@@ -257,21 +322,24 @@ async function draw() {
 
   const nodes = rawNodes.map((n) => {
     const p = pos.get(n.id) || { x: W / 2, y: H / 2 }
+    const c = NODE_COLOR[n.type] || NODE_COLOR.default
     return {
       id: n.id,
-      label: shortLabel(n.label || n.id),
+      label: shortLabel(n.label || n.id,
+        compact ? (n.id === hubId ? 7 : NARROW_LABEL) : MAX_LABEL),
       type: 'rect',
       x: p.x,
       y: p.y,
       ...(allUndirected ? { anchorPoints: [[0.5, 0.5]] } : {}),
       size: [widths.get(n.id), NODE_H],
       style: {
-        fill: COLOR[n.type] || COLOR.default,
+        fill: c.bg,
         radius: 5,
-        stroke: n.id === hubId ? '#303133' : 'transparent',
-        lineWidth: n.id === hubId ? 2 : 0,
+        // 枢纽靠"更粗的边"标识，不靠换颜色——换色会和实体类型抢语义
+        stroke: c.line,
+        lineWidth: n.id === hubId ? 2 : 1,
       },
-      labelCfg: { position: 'center', style: { fontSize: FONT, fill: '#fff' } },
+      labelCfg: { position: 'center', style: { fontSize: FONT, fill: c.text } },
     }
   })
 
@@ -281,8 +349,8 @@ async function draw() {
     target: e.target,
     label: showEdgeLabels ? (e.label || '') : '',
     style: {
-      stroke: LEVEL_COLOR[String(e.label || '').match(/Major|Moderate|Minor/)?.[0]] || '#c8c9cc',
-      lineWidth: 1.2,
+      stroke: LEVEL_COLOR[String(e.label || '').match(/Major|Moderate|Minor/)?.[0]] || '#b8b4ab',
+      lineWidth: 1.4,
       endArrow: e.directed === true,
       endArrowType: 'vee',
     },
@@ -329,24 +397,84 @@ async function draw() {
 
 const nothing = computed(() => !props.graph || !(props.graph.nodes || []).length)
 
+//: 图例只列**这张图里真出现过**的类型，不把九种实体全铺一遍——
+//: 两节点的图底下摆五行图例，等于告诉用户"还有三样你没看到"。
+const legend = computed(() => {
+  const types = [...new Set(((props.graph && props.graph.nodes) || [])
+    .map((n) => n.type)
+    .filter(Boolean))]
+  return types.slice(0, 5).map((t) => ({
+    t,
+    label: typeLabel(t) || t,
+    c: (NODE_COLOR[t] || NODE_COLOR.default).line,
+  }))
+})
+
 onMounted(draw)
 watch(() => props.graph, draw, { deep: true })
 onBeforeUnmount(() => { if (graph) graph.destroy() })
 </script>
 
 <template>
-  <div>
-    <p v-if="summary" style="color:#606266;font-size:12px;margin:0 0 6px"
-       data-test="graph-summary">{{ summary }}</p>
-    <div v-if="!nothing" ref="box" data-test="evidence-graph"
-         :style="{ border: '1px solid #ebeef5', borderRadius: '4px',
-                   background: '#fafafa', height: canvasH + 'px' }" />
-    <p v-if="nothing" style="color:#909399;font-size:12px;margin:0">
+  <div class="evi">
+    <p v-if="summary" class="evi__sum" data-test="graph-summary">{{ summary }}</p>
+    <div v-if="!nothing" ref="box" class="evi__canvas" data-test="evidence-graph"
+         :style="{ height: canvasH + 'px' }" />
+    <p v-if="nothing" class="evi__note">
       这个回答没有可画的证据子图。
     </p>
-    <p v-else style="color:#909399;font-size:12px;margin:6px 0 0">
-      按实体类型着色（蓝＝药物，绿＝疾病，橙＝人群）；<b>中心带深色描边的是枢纽</b>。
-      <span v-if="note" style="color:#b88230"> ⚠️ {{ note }}</span>
-    </p>
+    <template v-else>
+      <p class="evi__note">
+        <b>描边更粗的是枢纽</b>；无向关系不画箭头——存储方向不代表语义方向。
+        <span v-if="note" class="evi__warn"> ⚠️ {{ note }}</span>
+      </p>
+      <div v-if="legend.length" class="evi__legend">
+        <span v-for="l in legend" :key="l.t">
+          <i :style="{ background: l.c }"></i>{{ l.label }}
+        </span>
+      </div>
+    </template>
   </div>
 </template>
+
+<style scoped>
+.evi__sum {
+  margin: 0 0 6px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--ph-ink-2);
+}
+/* 画布：只留一条边线，不加底色——深色方块会把证据"做成一张卡"，
+   而它其实是答案的一部分。 */
+.evi__canvas {
+  border: 1px solid var(--ph-line);
+  border-radius: 4px;
+  background: #fbfbfa;
+  overflow: hidden;
+}
+.evi__note {
+  margin: 6px 0 0;
+  font-size: 11.5px;
+  line-height: 1.7;
+  color: var(--ph-ink-3);
+}
+.evi__note b { color: var(--ph-ink-2); font-weight: 600; }
+.evi__warn { color: var(--ph-warn); }
+
+/* 图例：小方块 + 名称。色块取节点边框色，和图上一致 */
+.evi__legend {
+  display: flex; flex-wrap: wrap; gap: 12px;
+  margin-top: 8px;
+}
+.evi__legend span {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px;
+  color: var(--ph-ink-3);
+}
+.evi__legend i {
+  display: block;
+  width: 8px; height: 8px;
+  border-radius: 2px;
+}
+</style>
+
