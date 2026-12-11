@@ -8,6 +8,8 @@
 - 用**大语言模型从药品说明书抽取禁忌与特殊人群知识**，补齐公开数据缺失的部分；
 - 在此之上提供**自然语言多轮问答**、**用药安全校验**与**图谱证据可视化**。
 
+交付形态：**五页 Web 应用**（智能问答 / 医药查询 / 我的药箱 / 图谱浏览 / 数据看板）+ 一套可重跑的离线数据管线（L1–L4、L8–L9）。
+
 ## 核心设计原则
 
 | 原则 | 含义 |
@@ -16,6 +18,23 @@
 | **不臆造** | 只依据图谱查询结果作答；图谱中无记录时明确拒答，禁止事实外推 |
 | **数据合法** | 只用许可清晰的公开数据源，许可证与使用范围逐一声明 |
 
+## 系统规模
+
+| 指标 | 数值 |
+|---|---|
+| 节点 / 关系 | **63,931 / 505,445**（15 类关系） |
+| 药物 | **5,696**（含剂型） |
+| 疾病 / 症状 | 14,911 / 17,135 |
+| 食物 / 检查 / 治疗 / 科室 / 人群 / 生产商 | 4,872 / 3,351 / 598 / 54 / 5 / 17,309 |
+| 药物相互作用 | **150,522** 条 `INTERACTS_WITH`（DDInter） |
+| 说明书禁忌边 | 171 条 `CONTRAINDICATED_FOR`（L4 抽取入库） |
+
+> ⚠️ **报规模必须带口径**：5,696 是"能检索到的药"，**1,803**（31.7%）才是"有相互作用数据、能做联用检查的药"。
+> 两个数字混着说，等于把"我们没收录"说成"临床没风险"——这是本项目最容易被误解的一处。
+>
+> 人群为什么只有 5 个节点：它是**枚举**（孕妇 / 育龄女性 / 哺乳期女性 / 两类药物过敏者），不是自由实体。
+> 171 条禁忌边里有 159 条指向"肝肾功能不全"这类病理状态（归在 Disease 下），所以人群禁忌的实际覆盖面比 5 这个数字大。
+
 ## 技术栈
 
 | 层 | 选型 |
@@ -23,9 +42,9 @@
 | 图数据库 | Neo4j 5.26（社区版） |
 | 关系数据库 | PostgreSQL 16 |
 | 后端 | Python 3.13 + FastAPI |
-| 前端 | Vue3 + Vite（待 L5 阶段搭建） |
+| 前端 | Vue 3 + Vite + Element Plus + AntV G6 v4（图可视化钉 v4，API 与 v5 不兼容） |
 | 大模型 | 阿里云百炼（OpenAI 兼容接口），默认 `qwen-plus` |
-| 容器 | Docker Compose（开发阶段只跑数据库） |
+| 容器 | Docker Compose（开发阶段只跑数据库；前端另有 Dockerfile + nginx） |
 
 ## 快速开始
 
@@ -76,11 +95,50 @@ curl http://localhost:8000/health
 
 接口文档：<http://localhost:8000/docs>
 
-## 会话管理（L7 最小版）
+### 4. 启动前端
+
+前端通过 Vite 代理把 `/api` 转到 `127.0.0.1:8000`，**后端要先起来**，否则页面能打开但所有请求都会失败（控制台看到 500/502，后端日志什么都没有）。
+
+```powershell
+cd frontend
+npm install
+npm run dev          # → http://127.0.0.1:5173
+```
+
+五个页面与开题报告《图 4-1》的模块一一对应：
+
+| 页面 | 对应模块 | 能做什么 |
+|---|---|---|
+| 智能问答 | 智能问答 | 单轮提问与多轮追问；**右栏常驻证据**（证据子图 + 实际执行的 Cypher + 命中行数），可点某一条答案把它钉到右栏 |
+| 医药查询 | 医药查询 | 药名检索、疾病查推荐用药、两药相互作用（等级 + 数据来源） |
+| 我的药箱 | 用药安全 | 药箱管理、两两相互作用、人群与过敏禁忌、覆盖率如实标注 |
+| 图谱浏览 | 图谱浏览 | 实体检索、邻域子图、两点最短路径 |
+| 数据看板 | 系统支撑 | 图谱规模与质量诊断，只读端出 `data/quality/graph_quality.json` |
+
+> 视觉方向见 `frontend/src/styles/theme.css` 顶部说明：深钢蓝主色、卡片去阴影、圆角收到 6px，
+> 全局只保留两处装饰——风险等级用印章、药名用药袋标签。其余页面不再加装饰。
+
+## 接口一览
+
+全部接口在 <http://localhost:8000/docs> 可交互调试。
+
+| 分组 | 接口 | 说明 |
+|---|---|---|
+| 认证 | `POST /auth/register` · `POST /auth/login` · `GET /auth/me` · `PATCH /auth/me/population-tags` | JWT + bcrypt；人群标签与过敏史是用户属性 |
+| 问答 | `POST /ask` · `POST /ask/reload-index` | 六步流水线；图谱变更后重建实体链接索引 |
+| 会话 | `POST/GET /conversations` · `GET/POST /conversations/{id}/messages` | L7；每轮落库 `rewritten_query / cypher / evidence` |
+| 检索 | `GET /drugs/search` · `GET /query/diseases` · `GET /query/disease-drugs` · `GET /query/interaction` | 药名前缀检索（**返回总数与是否截断**）、疾病查药、两药相互作用 |
+| 药箱 | `GET/POST /medicine-box` · `DELETE /medicine-box/{drug_id}` · `GET /medicine-box/risk` · `GET /medicine-box/population-vocabulary` | 加药时**回图核 id**，不存在就 404；风险三查 |
+| 图谱 | `GET /graph/entities` · `GET /graph/subgraph` · `GET /graph/path` | 实体检索、1 跳邻域、最短路径（≤6 跳，超时与"无路径"分开报） |
+| 质量 | `GET /quality/graph` | 只读端出 `data/quality/graph_quality.json`，带 `generated_at` |
+| 健康 | `GET /health` | 两个库都连上才返回 ok |
+
+## 会话与消息（L7）
 
 按 §13.4，L7 排在 L5 前面的**唯一**理由：L5 要把每一轮的问题、改写、Cypher、回答落库
 （这些是 L9 的数据来源），所以**数据表与写入接口必须先存在**。
-所以这里只做这三张表 + 认证 + 会话/消息接口，**不做 UI，也不做药箱**（药箱是 L6 的输入）。
+所以这一段只做三张表 + 认证 + 会话/消息接口。**当时的边界是不做 UI、也不做药箱**——
+两者后来分别在 L6 与前端阶段补齐（见上面"启动前端"一节）。
 
 ```powershell
 $PY = ".\backend\.venv\Scripts\python.exe"
@@ -321,10 +379,25 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 │   └── processed/        药名映射表、抽取结果（提交）
 ├── backend/              FastAPI 后端
 │   ├── requirements.txt
+│   ├── alembic/          迁移（app_user / conversation / message）
+│   ├── scripts/          后端侧自检：l6_selftest / l7_selftest / quality_selftest / query_selftest / bench_latency
 │   └── app/
 │       ├── config.py     集中读取环境变量
-│       └── main.py       应用入口 + 健康检查
-├── scripts/              离线数据管线脚本（L1–L4）
+│       ├── main.py       应用入口 + 健康检查
+│       ├── l5_service.py L5 问答流水线接线（索引做进程级单例，不复制脚本那 1,900 行）
+│       ├── models.py     ORM：app_user / conversation / message / medicine_box
+│       ├── population.py 产品标签 → 图节点映射（决策 #42）
+│       └── routers/      ask / auth / conversations / medicine_box / quality / query / graph_browse
+├── frontend/             Vue 3 + Vite（代理 /api → 127.0.0.1:8000）
+│   ├── vite.config.js
+│   └── src/
+│       ├── App.vue       侧栏 + 五个工作区（记住上次所在页签）
+│       ├── api.js        axios 实例（401 统一登出）
+│       ├── labels.js     实体 / 关系 / 等级的英文 → 中文
+│       ├── styles/theme.css  设计 token 与全局样式（顶部写明了取舍）
+│       ├── views/        Login / Ask / Query / MedicineBox / Graph / DataBoard
+│       └── components/   EvidenceGraph（G6 环形子图）/ RiskCard
+├── scripts/              离线数据管线脚本（L1–L4、L8–L9）
 │   ├── download_data.py            原始数据下载 + 完整性校验
 │   ├── inspect_raw.py              原始数据体检（格式 / 规模 / 质量）
 │   ├── opencmkg_io.py              OpenCMKG 读取层（两个解析坑 + 三处上游 bug 的修复）
@@ -346,8 +419,13 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 │   ├── score_alignment.py          L4 第二层：端到端 (药,节点) 边级 P/R/F1
 │   ├── check_fidelity.py           L4 忠实度：抽 100 条回原文查证（§13.5）
 │   ├── verify_l4.py                ★ L4 一键自检：重算 + 断言已发布数字 + 核对产物零漂移
-│   └── import_insert_edges.py      L4 入库：CONTRAINDICATED_FOR / CAUTION_FOR → Neo4j
-└── docs/                 需求与技术方案基线、数据源实测报告、药名映射实验报告
+│   ├── import_insert_edges.py      L4 入库：CONTRAINDICATED_FOR / CAUTION_FOR → Neo4j
+│   ├── l5_*.py                     L5：意图 → 实体链接 → 改写 → Text2Cypher → 回答（六步各一个文件）
+│   ├── check_graph_quality.py      L8：五个质量靶点扫描 → data/quality/graph_quality.json
+│   ├── flag_junk_nodes.py          L8：垃圾药名**标记而非删除**（30 个，可 --unflag 回滚）
+│   └── eval_report.py              L9：汇总各评测产物 → docs/评测总表.md
+└── docs/                 需求与技术方案基线、数据源实测报告、图谱质量报告、
+                          性能测量报告、评测总表、药名映射实验报告、论文素材
 ```
 
 ## 数据来源
@@ -367,13 +445,35 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 分支流程（分支 → 自测 → 手测 → 合并推送）、链路清单与验收标准，见
 [`docs/需求与技术方案基线.md`](docs/需求与技术方案基线.md) 第 13、14 节。
 
+提交信息用 `feat|fix|refactor|docs(范围): 一句话`，正文写**为什么**而不是"改了什么"——
+半年后回来看，需要的是当时的判断依据。
+
+## 自检与验收
+
+每条链路都有可重跑的自检脚本，**输出都是「通过 N/N」**，失败会指到具体项。多数需要后端在跑。
+
+| 脚本 | 验什么 |
+|---|---|
+| `backend/scripts/l7_selftest.py` | 认证与会话：注册/登录/越权/刷新不丢历史（33 项） |
+| `backend/scripts/l6_selftest.py` | 药箱与风险：加删药、两两分级、人群禁忌、覆盖率口径 |
+| `backend/scripts/query_selftest.py` | 查询三接口：药名前缀、疾病查药、两药相互作用 |
+| `backend/scripts/graph_selftest.py` | 图谱浏览：实体检索、邻域子图、最短路径（含超时分支） |
+| `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、澄清、多轮、证据落库 |
+| `backend/scripts/quality_selftest.py` | 质量接口与看板数据（15/15） |
+| `backend/scripts/bench_latency.py` | 各接口耗时 → `docs/性能测量报告.md` |
+| `scripts/verify_l4.py` | L4：重算已发布的每个数字 + 断言 16 条 + 核对产物零漂移（全离线） |
+| `scripts/verify_l5_questions.py` | L5 题集与金标准的一致性 |
+
+> ⚠️ 自检脚本里没有"看起来通过"这种写法：断言失败会直接抛，**不能用 warning 代替**。
+> 当初 `verify_l4.py` 就是为了防止"改了一处、报告里数字没跟着改"才写的。
+
 ## 进度
 
 - [x] 需求与技术方案基线
 - [x] 项目骨架（数据库容器化、后端可启动、健康检查通过）
 - [x] 原始数据获取与校验（OpenCMKG + DDInter，33.5 MB，SHA-256 校验通过）
 - [x] **数据源实测**（格式、规模、质量全部实测；纠正基线中 9 处推测性描述）
-- [x] **L1 药品骨架导入**（62,479 节点 / 354,752 边，MERGE 幂等已验证；查出并修复上游嵌套 list bug）
+- [x] **L1 药品骨架导入**（L1 阶段 **62,479 节点 / 354,752 边**，MERGE 幂等已验证；查出并修复上游嵌套 list bug）
 - [x] **第 0 步药名映射实验**（覆盖率 27.3% / 26.7%；查出编辑距离在医药场景不可靠）
 - [x] **L2 药物相互作用导入**（150,522 条 `INTERACTS_WITH` 边，MERGE 幂等已验证）
 - [x] **L3 说明书采集**（选样 40 种高危药 → 采到 **36 份**可追溯说明书；【禁忌】【注意事项】全完整）
@@ -384,12 +484,20 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 - [x] **L4 入库闭环**（决策 #35）。171 条 `CONTRAINDICATED_FOR` 入图（+65 节点），**验收查询全过且都是 high 置信**，**幂等与回滚实测过**。过程中修掉三个**正确性**缺陷：对齐词表 ≠ 图节点集（差 133 个，会造重复节点）、⑤ 绕过受控人群词表、9 个药名命中不了（**剂型分裂**）
 - [x] **L4 验收两条都测完**（决策 #36）。**完整性**：11 篇人工金标准 → 第一层 1.000 / 边级 0.729；**忠实度**：抽 100 条回原文查证，消融层级 2 **100.0%** vs 基线 **94.0%**。**修正 §13.2 的 L4 跑通标志**——原写的「华法林 → 孕妇禁用」字面无法满足（已核对 `index.csv` 40 行，**华法林不在 L3 选样名单里**），改用样本内等价查询
 - [x] **L4 一键自检** `scripts/verify_l4.py`：重算每个已发布数字 + 断言 16 条 + 核对 `data/extracted/` 零漂移。全离线（⑤ 走缓存）
-- [ ] L4 收尾 ← **卡在这里**。剩下的**全部**是依赖你的三件，每一件都带实测证据：
+- [x] **L5 问答链路**（`POST /ask`：规则意图 → Text2Cypher → 多轮改写 → 回答 → 忠实度自检；
+  意图 **23/23**、Text2Cypher **22/23 = 95.7%**、改写人工复核 **41/46 = 89.1%**）
+- [x] **L6 用药安全校验**（药箱、两两相互作用分级、人群与过敏禁忌；查不到时如实说
+  "图谱里没有这条记录"，不给绿色安全暗示）
+- [x] **L7 会话管理**（三表 + JWT + 会话/消息接口；刷新与重登不丢历史已在界面上兑现）
+- [x] **L8 图谱质量校验**（`scripts/check_graph_quality.py` 五个靶点 → `docs/图谱质量报告.md`
+  + `GET /quality/graph` + 数据看板页。实测有用的一点：五个靶点里有一半结论与预期不同，
+  人名噪声确实是 0，超长名多数是合法疫苗株名，**照删会删坏**）
+- [x] **L9 测试集评测**（三项消融：纯 LLM vs 图谱增强、单轮 vs 多轮、同厂商多模型；
+  19 项指标逐项标「机械 / 人工」口径，见 [`docs/评测总表.md`](docs/评测总表.md)）
+- [x] **前端五个模块**（智能问答 / 医药查询 / 我的药箱 / 图谱浏览 / 数据看板，
+  与 §4.1 一一对应；视觉取舍写在 `frontend/src/styles/theme.css` 顶部）
+- [ ] **L4 收尾** ← 唯一未完成项。剩下的是三个待拍板的选择（不影响 L5–L9 已跑通）：
   - **① `CAUTION_FOR` 的槽位扩不扩**（→ `Population/Disease`）？【注意事项】只有 **3.4%** 的行涉及人群，**52.9%** 是疾病/状况，现在的槽位**承载不了它的主体**；"没有金标准就不可评测"那个旧理由**已被本项目自己推翻**（忠实度可自动查）。**拍板前不抽**——槽位一变要重做。详见[§14](docs/数据源实测报告.md)
   - **② 原子切分要不要改**？`、，；` 会切开括号内举例、理由从句、后果句，是剩下假阳性边的**大头**（改它＝改冻结口径，要重标金标准并重测第一层）
   - **③ `用药` 槽位 vs §5 定义**（`奥希替尼→圣约翰草` 等 2 条边）：改 §5 还是改金标准
   - 另有 ④ 两层切分口径不一致 → **5 条边结构性不可达**（第二层召回天花板 46/51）
-- [ ] L5 问答链路 ← 技术风险最高
-- [ ] L6 用药安全校验
-- [ ] L7 会话管理
-- [ ] L8 / L9 评测

@@ -1,7 +1,17 @@
-# 智能用药系统 前端（L6 药箱页）
+# 智能用药系统 前端
 
-用 **Vite + Vue3 + Element Plus + AntV G6**。第一版只做**药箱页**
-（用户拍板：一页做透，问答页与数据看板后续单独做）。
+Vite + Vue 3 + Element Plus + AntV G6。五个页面与开题报告《图 4-1》的模块一一对应：
+
+| 页面 | 文件 | 要点 |
+|---|---|---|
+| 登录 / 注册 | `views/LoginView.vue` | 左右分栏，左栏讲清"这个系统做什么、什么时候不该用" |
+| 智能问答 | `views/AskView.vue` | 左对话 / 右证据**两栏**；证据常驻，可把某一轮钉到右栏 |
+| 医药查询 | `views/QueryView.vue` | 药名前缀检索、疾病查推荐药、两药相互作用 |
+| 我的药箱 | `views/MedicineBoxView.vue` | 药箱管理、两两相互作用、人群与过敏禁忌、覆盖率 |
+| 图谱浏览 | `views/GraphView.vue` | 实体检索、邻域子图、两点最短路径 |
+| 数据看板 | `views/DataBoardView.vue` | 图谱规模与质量诊断（只读） |
+
+组件只有两个：`EvidenceGraph.vue`（G6 环形子图，问答页与图谱页共用）、`RiskCard.vue`。
 
 ## 跑起来
 
@@ -13,6 +23,9 @@ cd frontend
 & $node $pnpm install
 & $node $pnpm dev          # → http://127.0.0.1:5173
 ```
+
+> 上面是本机 WorkBuddy 运行时自带的 node/pnpm 路径（PATH 里没有全局 node 时用它）。
+> 有全局 npm 时 `npm install` + `npm run dev` 等价。
 
 **后端要同时开着**（前端通过 Vite 代理把 `/api` 转到 `127.0.0.1:8000`）：
 
@@ -27,6 +40,20 @@ cd backend
    后端日志却什么都没有"的来源。代理让浏览器只看到同源请求。
 2. **G6 钉 v4**（`^4.8`）：v5 的 API 完全不同（`new Graph({data, node, edge})` 那一套），
    混用会直接报错。要升 v5 得整体重写这个组件。
+
+## 样式约定
+
+颜色、圆角、间距全在 `src/styles/theme.css` 的 `:root` 里，**页面里不写死色值**。三条硬规则：
+
+1. **层级靠排版，不靠装饰**：卡片无阴影、圆角 6px，标题下方一条 26×2 的短线是每页唯一的重音；
+   底色是近白 `#fafaf9`，没有纹理
+2. **全局只有两处装饰**：`.ph-stamp`（风险等级印章）、`.ph-pouch`（药名药袋标签）。
+   想加第三处之前，先回答"这是不是在用装饰补层级"——上一版就是这么变素的
+3. **"未收录"不给绿色**：中文 UI 里绿色＝安全，而"图谱没收录"和"临床上没风险"是两件事。
+   一律用灰色虚线章（`.ph-stamp--muted`）
+
+⚠️ 证据图的节点配色在 `EvidenceGraph.vue` 的 `NODE_COLOR` 里，**G6 的 canvas 吃不到 CSS 变量**。
+改主色时那几处十六进制要一起改，否则图里会留一个旧色。
 
 ## 页面上的 data-test 锚点
 
