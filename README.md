@@ -309,7 +309,7 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 ## 目录结构
 
 ```
-smartmed/
+智能用药系统/
 ├── .env.example          环境变量模板（提交）
 ├── .env                  真实密码（不提交）
 ├── .gitattributes        换行符统一为 LF
