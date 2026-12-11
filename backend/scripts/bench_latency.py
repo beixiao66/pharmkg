@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--db-reps", type=int, default=15, help="数据库接口跑几次")
     args = ap.parse_args(argv)
 
-    log("pharmkg 响应时间基准")
+    log("智能用药系统 响应时间基准")
     log(f"  目标        {args.base}")
     log(f"  机器        {platform.platform()}  Python {platform.python_version()}")
     log(f"  采样        DB 接口 {args.db_reps} 次 / ask {args.ask_reps} 次")

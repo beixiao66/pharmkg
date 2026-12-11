@@ -1,4 +1,4 @@
-# pharmkg 后端依赖
+# 智能用药系统 后端依赖
 #
 # 安装：
 #     cd backend

@@ -53,8 +53,8 @@ from app.routers import query as query_router
 HEALTH_PROBE_TIMEOUT = 2.0
 
 app = FastAPI(
-    title="pharmkg API",
-    description="基于 AI 与知识图谱的医药查询与智能用药系统",
+    title="智能用药系统 API",
+    description="基于 AI 与知识图谱的智能用药系统的设计与实现",
     version="0.2.0",
 )
 
@@ -84,7 +84,7 @@ def _warn_if_jwt_missing() -> None:
 
 @app.get("/", summary="根路径")
 def root() -> Dict[str, str]:
-    return {"service": "pharmkg", "docs": "/docs", "health": "/health"}
+    return {"service": "smartmed", "docs": "/docs", "health": "/health"}
 
 
 def _probe_neo4j(settings) -> Dict[str, Any]:

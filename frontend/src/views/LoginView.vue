@@ -80,9 +80,9 @@ async function submit() {
       <div class="auth__brandInner">
         <p class="auth__logo">
           <span class="auth__mark" aria-hidden="true">Rx</span>
-          pharmkg
+          智能用药系统
         </p>
-        <h1 class="auth__title">医药查询<br />与智能用药</h1>
+        <h1 class="auth__title">基于 AI 与知识图谱<br />智能用药系统</h1>
         <p class="auth__lede">
           把说明书里的禁忌与相互作用，翻译成一句能看懂的话——
           并且每一句都能指出它来自哪条记录。
@@ -202,8 +202,8 @@ async function submit() {
 .auth__logo {
   display: flex; align-items: center; gap: var(--ph-s2);
   margin: 0 0 34px;
-  font-size: 15px; font-weight: 650; letter-spacing: .12em;
-  text-transform: lowercase; opacity: .95;
+  font-size: 15px; font-weight: 650; letter-spacing: .1em;
+  opacity: .95;
 }
 .auth__mark {
   display: inline-grid; place-items: center;

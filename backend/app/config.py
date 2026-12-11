@@ -36,9 +36,9 @@ class Settings(BaseSettings):
     # ── PostgreSQL ───────────────────────────────────────────
     postgres_host: str = "127.0.0.1"   # 同上：不用 localhost，避免双栈重复超时
     postgres_port: int = 5432
-    postgres_user: str = "pharmkg"
+    postgres_user: str = "smartmed"
     postgres_password: str = ""
-    postgres_db: str = "pharmkg"
+    postgres_db: str = "smartmed"
 
     # ── 大模型：阿里云百炼（基线决策 #22，单一 provider）─────────
     #: 不再维护 provider 切换分支；多模型对比靠改 llm_model 实现。
@@ -117,7 +117,7 @@ def _self_check() -> int:
     s = get_settings()
     env_file = ROOT_DIR / ".env"
 
-    print("pharmkg 配置自检")
+    print("智能用药系统 配置自检")
     print(f"  项目根目录       {ROOT_DIR}")
     print(f"  .env             {'存在' if env_file.exists() else '✗ 不存在（当前用代码默认值）'}")
     print()

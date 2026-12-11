@@ -1,4 +1,6 @@
-# pharmkg · 基于 AI 与知识图谱的医药查询与智能用药系统
+# 智能用药系统
+
+> 基于 AI 与知识图谱的智能用药系统的设计与实现
 
 用药安全领域的知识图谱问答系统：
 
@@ -307,7 +309,7 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 ## 目录结构
 
 ```
-pharmkg/
+smartmed/
 ├── .env.example          环境变量模板（提交）
 ├── .env                  真实密码（不提交）
 ├── .gitattributes        换行符统一为 LF

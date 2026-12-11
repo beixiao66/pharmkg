@@ -18,18 +18,18 @@ const NAV = [
   { k: 'board', t: '数据看板' },
 ]
 const TABS = NAV.map((n) => n.k)
-const savedTab = localStorage.getItem('pharmkg:tab') || ''
+const savedTab = localStorage.getItem('smartmed:tab') || ''
 
 const token = ref(localStorage.getItem('token') || '')
 //: **记住上次所在的页签**：刷新后回到同一页，而不是被弹回"智能问答"。
 const tab = ref(TABS.includes(savedTab) ? savedTab : 'ask')
 watch(tab, (v) => {
-  try { localStorage.setItem('pharmkg:tab', v) } catch { /* 隐私模式下可能抛 */ }
+  try { localStorage.setItem('smartmed:tab', v) } catch { /* 隐私模式下可能抛 */ }
 })
 
 function onLogout() { token.value = '' }
-onMounted(() => window.addEventListener('pharmkg:logout', onLogout))
-onUnmounted(() => window.removeEventListener('pharmkg:logout', onLogout))
+onMounted(() => window.addEventListener('smartmed:logout', onLogout))
+onUnmounted(() => window.removeEventListener('smartmed:logout', onLogout))
 
 function logout() {
   localStorage.removeItem('token')
@@ -46,7 +46,7 @@ function logout() {
     <aside class="side">
       <div class="side__brand">
         <span class="side__mark" aria-hidden="true">Rx</span>
-        <span class="side__name">pharmkg</span>
+        <span class="side__name">智能用药系统</span>
       </div>
 
       <nav class="side__nav" aria-label="主导航">

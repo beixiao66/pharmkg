@@ -17,7 +17,7 @@ api.interceptors.response.use(
   (err) => {
     if (err.response && err.response.status === 401) {
       localStorage.removeItem('token')
-      window.dispatchEvent(new Event('pharmkg:logout'))
+      window.dispatchEvent(new Event('smartmed:logout'))
     }
     return Promise.reject(err)
   },

@@ -1,4 +1,4 @@
-# pharmkg 后端镜像
+# 智能用药系统 后端镜像
 #
 # ## 一个必须说清的坑：这个镜像需要**整个仓库**，不是只有 backend/
 #
@@ -42,8 +42,8 @@ COPY . /app
 WORKDIR /app/backend
 
 # 非 root 运行
-RUN useradd -m -u 10001 pharmkg && chown -R pharmkg:pharmkg /app
-USER pharmkg
+RUN useradd -m -u 10001 smartmed && chown -R smartmed:smartmed /app
+USER smartmed
 
 EXPOSE 8000
 

@@ -142,7 +142,7 @@ def ensure_constraints(session) -> None:
     354,755 条三元组会慢到不可用。
     """
     for label in NODE_LABEL.values():
-        name = f"pharmkg_{label.lower()}_name"
+        name = f"smartmed_{label.lower()}_name"
         session.run(
             f"CREATE CONSTRAINT {name} IF NOT EXISTS "
             f"FOR (n:`{label}`) REQUIRE n.name IS UNIQUE"

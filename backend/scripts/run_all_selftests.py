@@ -70,7 +70,7 @@ def main(argv: list[str] | None = None) -> int:
                                       for k in args.only)]
     LOG_DIR.mkdir(parents=True, exist_ok=True)
 
-    print("pharmkg 全量自测")
+    print("智能用药系统 全量自测")
     print(f"  共 {len(picked)} 套；日志写到 {LOG_DIR.relative_to(REPO_ROOT)}/")
     print()
 
