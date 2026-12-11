@@ -58,6 +58,9 @@ async function submit() {
       username: username.value.trim(), password: password.value,
     })
     localStorage.setItem('token', data.access_token)
+    // 记下名字：侧栏底部要显示"当前是谁"。
+    // 不做头像——一个人的学习记录不值得配一张图，名字就够了。
+    if (data.username) localStorage.setItem('smartmed:user', data.username)
     ElMessage.success(`已登录：${data.username}`)
     emit('logged-in', data.access_token)
   } catch (e) {
@@ -184,8 +187,10 @@ async function submit() {
   align-items: center;
   padding: 0 clamp(24px, 2.6vw, 44px);
   color: #fff;
+  /* 深钢蓝：与 --ph-brand 同族，左上稍亮、右下压深。
+     不用渐变条纹或图案——左栏已经有标题、四条能力、三个数字，够了。 */
   background:
-    radial-gradient(120% 120% at 0% 0%, #2563eb 0%, #1d4ed8 42%, #16307f 100%);
+    radial-gradient(120% 120% at 0% 0%, #2f5b82 0%, #1a3a5c 45%, #0f2438 100%);
 }
 /* 一层柔光，避免大块纯色显得平 */
 .auth__brand::after {

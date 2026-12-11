@@ -1,40 +1,44 @@
 /* ============================================================================
  * 智能用药系统 设计 token 与基础样式
  *
- * 目的：把颜色/圆角/阴影/间距收成变量，让"登录页是产品的一部分"而不是
- * 一张默认样式的 Element 卡片。后续页面直接用同一套 token，视觉才是一致的。
+ * 方向：「临床白」——拿掉装饰，用排版建立层级
+ *   上一版靠"卡片 + 浅底 + 圆角"分区，结果六页长得一模一样：标题、卡片、
+ *   表格，每块权重相同，眼睛找不到第一落点。这一版改成：
+ *     1. 底色几乎白（#fafaf9），去掉点阵纹理——纹理是在用装饰补层级；
+ *     2. 卡片去阴影、圆角收到 6px，靠 1px 线和小标题分区；
+ *     3. 标题下方一条 26×2 的实色短线，作为每页唯一的重音；
+ *     4. 主色换成深钢蓝 #1a3a5c：比亮蓝沉稳，白字对比度 ≈ 10:1。
  *
- * 配色思路（医疗 + 可信）：
- *   主色  #1d4ed8  深靛蓝 —— 在医疗/科研场景里比亮蓝更稳，白字对比度 ≈ 7:1（WCAG AAA）
- *   强调  #0d9488  青绿   —— 只用在"安全/正常"状态，不与主色抢
- *   墨色  #0f172a / #475569 —— 标题与正文两级
- *   底线  #e2e8f0  分隔线
- *   底色  #f6f8fb  页面背景（比纯白柔和，卡片浮起来才有层次）
+ * 两处"记号"来自「处方笺」方向，是全局唯二允许的装饰：
+ *   .ph-stamp  风险等级印章（警示从"上色"变成"盖了个章"）
+ *   .ph-pouch  药袋标签（药名的固定形制）
+ * 其余地方不要再加装饰——记号之所以是记号，是因为它稀少。
  *
- * 编号说明：间距一律用 4px 基准（4/8/12/16/24/32/48），不写 13px、19px 这种。
+ * 间距一律 4px 基准（4/8/12/16/24/32/48），不写 13px、19px 这种。
  * ========================================================================== */
 
 :root {
-  --ph-brand: #1d4ed8;
-  --ph-brand-dark: #1e40af;
-  --ph-brand-soft: #eef2ff;
-  --ph-accent: #0d9488;
-  --ph-danger: #b91c1c;
-  --ph-warn: #b45309;
+  --ph-brand: #1a3a5c;
+  --ph-brand-dark: #12283f;
+  --ph-brand-soft: #eaf0f6;
+  --ph-accent: #0f766e;      /* 只用于"已核验 / 正常"，不与主色抢 */
+  --ph-danger: #a82f27;
+  --ph-warn: #96601b;
 
-  --ph-ink: #0f172a;
-  --ph-ink-2: #475569;
-  --ph-ink-3: #94a3b8;
+  --ph-ink: #14181d;
+  --ph-ink-2: #5b6470;
+  --ph-ink-3: #98a1ad;
 
-  --ph-line: #e2e8f0;
+  --ph-line: #e8e6e1;
+  --ph-line-strong: #d8d5cf;  /* 需要"更实"的分隔线时才用（表格、输入框描边） */
   --ph-surface: #ffffff;
-  --ph-page: #f6f8fb;
+  --ph-page: #fafaf9;
+  --ph-paper: #fffdf6;        /* 药袋标签的纸白，只给药名用 */
 
-  --ph-radius: 10px;
-  --ph-radius-lg: 16px;
-  --ph-shadow-sm: 0 1px 2px rgba(15, 23, 42, .06);
-  --ph-shadow: 0 8px 24px rgba(15, 23, 42, .08);
-  --ph-shadow-lg: 0 24px 64px rgba(15, 23, 42, .16);
+  --ph-radius: 6px;
+  --ph-radius-lg: 10px;
+  --ph-shadow-sm: 0 1px 2px rgba(20, 24, 29, .05);
+  --ph-shadow: 0 8px 24px rgba(20, 24, 29, .08);
 
   --ph-s1: 4px;
   --ph-s2: 8px;
@@ -46,20 +50,24 @@
 
   --ph-font: "PingFang SC", "Microsoft YaHei", "Noto Sans SC",
              system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --ph-mono: ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace;
 
   /* ── 让 Element Plus 的主色跟随品牌色 ─────────────────────────────
    * Element 2.x 的按钮/链接/聚焦态全走 `--el-color-primary` 这一族变量。
-   * 不改的话，同一屏会出现**两个蓝**：品牌区 #1d4ed8、按钮 #409eff（天蓝），
+   * 不改的话，同一屏会出现**两个蓝**：品牌区 #1a3a5c、按钮 #409eff（天蓝），
    * 一眼就能看出"没统一"。light-3/5/7/8/9 是它的 hover/disabled/浅底档位，
    * 必须一起给，否则按钮的次要状态还是旧蓝。
    * ------------------------------------------------------------------ */
-  --el-color-primary: #1d4ed8;
-  --el-color-primary-light-3: #4f74e3;
-  --el-color-primary-light-5: #82a0ec;
-  --el-color-primary-light-7: #b3c5f4;
-  --el-color-primary-light-8: #ccd8f8;
-  --el-color-primary-light-9: #e6ecfb;
-  --el-color-primary-dark-2: #16307f;
+  --el-color-primary: #1a3a5c;
+  --el-color-primary-light-3: #5f758d;
+  --el-color-primary-light-5: #8c9cad;
+  --el-color-primary-light-7: #bac3ce;
+  --el-color-primary-light-8: #d1d7de;
+  --el-color-primary-light-9: #e8ebee;
+  --el-color-primary-dark-2: #142e49;
+
+  --el-border-radius-base: 6px;
+  --el-border-radius-small: 4px;
 }
 
 * { box-sizing: border-box; }
@@ -69,11 +77,9 @@ html, body, #app { height: 100%; }
 body {
   margin: 0;
   font-family: var(--ph-font);
-  /* 页面底色 + 极淡的网格质感，避免大片纯白的"素" */
-  background-color: var(--ph-page);
-  background-image:
-    radial-gradient(circle at 1px 1px, rgba(29, 78, 216, .06) 1px, transparent 0);
-  background-size: 22px 22px;
+  /* 纯色底。上一版铺了点阵网格"避免大片纯白"，那是用装饰补层级；
+     现在层级由字号、留白和细线承担，底就该是干净的。 */
+  background: var(--ph-page);
   color: var(--ph-ink);
   -webkit-font-smoothing: antialiased;
   /* 数字用等宽数字，表格/统计对得齐 */
@@ -96,27 +102,33 @@ body {
 
 
 /* ============================================================================
- * 页面骨架：每个页面顶部的标题区
+ * 页面骨架：标题 + 一句说明 + 一条短重音线
  *
  * 五个页面原来都直接从第一张卡片开始，用户进来看不出"这是哪一页、能干什么"。
- * 统一加一行标题 + 一句说明，并用一条细线与内容分开——这是最省事也最有效的
- * 层级手段：**一次只有一个主角**。
+ * 统一加一行标题 + 一句说明；下面那条 26×2 的实色短线是**全页唯一的重音**，
+ * 它代替了原来的整条分隔线——整条线会把标题和内容割开，短线只是"点一下"。
  * ========================================================================== */
 .ph-page {
   display: flex;
   align-items: baseline;
   gap: var(--ph-s3);
   flex-wrap: wrap;
-  margin: 0 0 var(--ph-s4);
-  padding-bottom: var(--ph-s3);
-  border-bottom: 1px solid var(--ph-line);
+  margin: 0 0 var(--ph-s5);
 }
 .ph-page h1 {
   margin: 0;
   font-size: 22px;
   font-weight: 700;
-  letter-spacing: -.015em;
+  letter-spacing: -.02em;
   color: var(--ph-ink);
+}
+.ph-page h1::after {
+  content: "";
+  display: block;
+  width: 26px;
+  height: 2px;
+  margin-top: 10px;
+  background: var(--ph-brand);
 }
 .ph-page p {
   margin: 0;
@@ -124,7 +136,7 @@ body {
   line-height: 1.6;
   color: var(--ph-ink-2);
 }
-/* 标题右侧的次要动作（刷新之类）靠右 */
+/* 标题右侧的次要动作（会话选择、刷新之类）靠右 */
 .ph-page .ph-page__aside { margin-left: auto; }
 
 /* ============================================================================
@@ -136,16 +148,19 @@ body {
 .main__inner .el-card {
   border-radius: var(--ph-radius);
   border-color: var(--ph-line);
-  box-shadow: var(--ph-shadow-sm);
+  /* 阴影取消：淡阴影在白底上只会让页面发灰，分不出层次；
+     层次交给 1px 边线和卡片标题的排版。 */
+  box-shadow: none;
   margin-bottom: var(--ph-s4);
   color: var(--ph-ink);
 }
 .main__inner .el-card__header {
-  padding: var(--ph-s3) var(--ph-s4);
-  font-size: 14px;
+  padding: 11px var(--ph-s4);
+  font-size: 13px;
   font-weight: 600;
-  color: var(--ph-ink);
-  background: #fbfcfe;
+  letter-spacing: .01em;
+  color: var(--ph-ink-2);
+  background: transparent;
   border-bottom-color: var(--ph-line);
 }
 .main__inner .el-card__body { padding: var(--ph-s4); }
@@ -153,12 +168,12 @@ body {
 /* 表格：表头浅底 + 更清晰的边框，长表更好读 */
 .main__inner .el-table { --el-table-border-color: var(--ph-line); }
 .main__inner .el-table th.el-table__cell {
-  background: #f8fafc;
+  background: #fbfbfa;
   color: var(--ph-ink-2);
   font-weight: 600;
 }
 
-.main__inner .el-tag { border-radius: 6px; }
+.main__inner .el-tag { border-radius: 4px; }
 /* 空态插图默认 160px，在卡片里显得过于笨重（药箱页曾出现两个巨大的空盒子）。
    收到 72px，并压缩上下留白——空态是提示，不该占据视觉重心。 */
 .main__inner .el-empty { padding: var(--ph-s4) 0; }
@@ -172,10 +187,104 @@ body {
 .ph-hint {
   margin: var(--ph-s2) 0 0;
   padding: var(--ph-s2) var(--ph-s3);
-  border-radius: 8px;
-  background: #f8fafc;
+  border-radius: 4px;
+  background: #fbfbfa;
   border: 1px solid var(--ph-line);
   color: var(--ph-ink-2);
   font-size: 12.5px;
   line-height: 1.7;
 }
+
+/* 小标签（示例问题、"试试："后面的词）。图谱页与查询页原来各写一份，
+   现在收到这里；两边只保留布局差异。 */
+.ph-examples {
+  display: flex; align-items: center; flex-wrap: wrap;
+  gap: 6px; margin-top: var(--ph-s2);
+}
+.ph-examples > span { font-size: 12px; color: var(--ph-ink-3); }
+.ph-chip {
+  appearance: none; cursor: pointer;
+  padding: 4px 10px;
+  border: 1px solid var(--ph-line);
+  border-radius: 4px;
+  background: var(--ph-surface);
+  color: var(--ph-ink-2);
+  font-family: inherit; font-size: 12.5px;
+  transition: border-color .15s ease, color .15s ease, background .15s ease;
+}
+.ph-chip:hover {
+  border-color: var(--ph-brand);
+  color: var(--ph-brand);
+  background: var(--ph-brand-soft);
+}
+
+
+/* ============================================================================
+ * 两处"记号"
+ *
+ * 它们是全局唯二允许的装饰元素，所以规则很硬：
+ *   1. 只在"存在风险"和"出现药名"这两种场合用，不做通用 tag 替代；
+ *   2. 形状固定（印章=双线框、标签=虚线框），不要改圆角、不要改颜色逻辑；
+ *   3. 旋转角固定：印章 -5°，标签 0 或 ±0.5°。再大就显脏。
+ * ========================================================================== */
+
+/* ① 印章：风险等级
+ * 为什么不用 el-tag：红色标签只是"给文字上色"，用户扫过去不会停；
+ * 印章是一个**动作的痕迹**（盖章 = 判定已完成），视线会停一下。
+ * currentColor 让同一个类既能做 danger，也能做 warn / 中性"未收录"。 */
+.ph-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 8px 2px;
+  border: 2px solid currentColor;
+  border-radius: 3px;
+  /* 内圈细线是"双线章"的关键：只有外框会像普通的描边按钮 */
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55),
+              0 0 0 1px rgba(255, 255, 255, .55);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  line-height: 1.6;
+  white-space: nowrap;
+  transform: rotate(-5deg);
+  transform-origin: center;
+}
+.ph-stamp--danger { color: var(--ph-danger); }
+.ph-stamp--warn { color: var(--ph-warn); }
+/* 未收录 / 严重程度未知：中性灰，**绝不用绿色**
+   ——绿色在中文 UI 里＝安全，而"图谱没收录"与"临床上没有风险"分不开。 */
+.ph-stamp--muted {
+  color: var(--ph-ink-3);
+  border-color: var(--ph-line-strong);
+  box-shadow: none;
+  border-style: dashed;
+  transform: none;
+  font-weight: 600;
+  letter-spacing: .02em;
+}
+
+/* ② 药袋标签：药名
+ * 原来药名是 el-tag（药丸形 + 实色底），看起来像"状态"而不是"一味药"。
+ * 虚线边 + 纸白底 + 3px 小圆角，接近药袋上贴的那张纸。 */
+.ph-pouch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border: 1px dashed var(--ph-line-strong);
+  border-radius: 3px;
+  background: var(--ph-paper);
+  color: var(--ph-ink);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+/* 药箱里是一排药袋，逐个微旋会让它像"贴上去的"；
+   幅度只到 0.5°，再大就成了装饰。 */
+.ph-pouch--tilt { transform: rotate(-.5deg); }
+.ph-pouch__x {
+  appearance: none; border: 0; padding: 0 0 0 2px;
+  background: none; cursor: pointer;
+  color: var(--ph-ink-3); font-size: 14px; line-height: 1;
+}
+.ph-pouch__x:hover { color: var(--ph-danger); }
