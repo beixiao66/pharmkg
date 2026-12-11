@@ -2,9 +2,15 @@
 import { computed } from 'vue'
 
 const props = defineProps({ risk: { type: Object, required: true } })
-const TAG = { Major: 'danger', Moderate: 'warning', Minor: 'info' }
-const LABEL = { Major: '高风险', Moderate: '中等', Minor: '轻微',
-                Unknown: '严重程度未知' }
+//: 等级 → 印章的颜色与文案。
+//: ⚠️ 未收录**不给绿色**：绿色在中文 UI 里＝安全，而"图谱没收录"与
+//:    "临床上没有风险"在这里根本分不开（全图只有 15 万条 DDInter 边）。
+const LABEL = { Major: '高风险', Moderate: '中等风险', Minor: '轻微', Unknown: '等级未知' }
+function stampCls(lv) {
+  if (lv === 'Major') return 'ph-stamp--danger'
+  if (lv === 'Moderate') return 'ph-stamp--warn'
+  return 'ph-stamp--muted'
+}
 //: 决策 #42 把「人群」与「过敏史」拆成两个字段，这里合起来只用于判断"设没设过"
 const hasAnyTag = computed(() =>
   ((props.risk.population_tags || []).length +
@@ -12,67 +18,113 @@ const hasAnyTag = computed(() =>
 </script>
 
 <template>
-  <div>
-    <h3>① 药物两两相互作用（共 {{ risk.pairs.length }} 对）</h3>
+  <div class="rk">
+    <!-- ① 逐对相互作用 ------------------------------------------------ -->
+    <h3 class="rk__h">① 药物两两相互作用<span class="rk__n">{{ risk.pairs.length }} 对</span></h3>
     <el-empty v-if="!risk.pairs.length" description="药箱里不足两味药" />
-    <el-card v-for="(p, i) in risk.pairs" :key="i" shadow="never"
-             style="margin-bottom:8px" :data-test="`pair-${i}`">
-      <b>{{ p.drug_a }}</b> ↔ <b>{{ p.drug_b }}</b>
-      <el-tag v-if="p.level" :type="TAG[p.level] || 'info'" style="margin-left:8px">
-        {{ LABEL[p.level] || p.level }}（{{ p.level }}）
-      </el-tag>
-      <!-- ⚠️ 原来这里是 **type='success'（绿色）**，而中文 UI 里绿色＝安全＝可以用。
-           那是在用"安全色"暗示一件我们并不知道的事：
-           图谱没收录这对组合，可能是「真的没有」，也可能是「我们没收录」——
-           在这个系统里后者是压倒性的（全图只有 15 万条 DDInter 边）。
-           现在改成**灰色中性**，并把 risk_hint 显式打出来。 -->
-      <el-tag v-else type="info" effect="plain" style="margin-left:8px"
-              data-test="no-record">未收录</el-tag>
-      <div v-if="p.risk_hint" data-test="risk-hint"
-           style="color:#b88230;font-size:12px;margin-top:4px">
-        ⚠️ {{ p.risk_hint }}
-      </div>
-      <div style="color:#909399;font-size:12px;margin-top:4px">
-        {{ p.source ? '来源：' + p.source : (p.note || '') }}
-      </div>
-    </el-card>
 
-    <!-- 决策 #42：人群与过敏史是两个字段，这里分开显示，别再说「人群 / 过敏史」 -->
-    <h3>② 我的特殊人群与过敏史提示</h3>
-    <el-alert v-if="!hasAnyTag" type="info" :closable="false"
-              title="还没有设置人群标签或过敏史——设置了才会做这一项检查。" />
-    <template v-else>
-      <div style="font-size:12px;color:#606266;margin-bottom:6px">
-        已设：{{ [...(risk.population_tags || []), ...(risk.allergy_history || [])].join('、') }}
-      </div>
-      <el-alert v-if="!risk.population.length" type="warning" :closable="false"
-                :title="'你的标签在药箱里没有查到禁忌记录。'
-                        + '注意：这不等于没有风险 —— 见下面的数据覆盖。'" />
-      <el-card v-for="(h, i) in risk.population" :key="i" shadow="never"
-               style="margin-bottom:8px" :data-test="`pop-${i}`">
-        <b>{{ h.drug }}</b> 禁用于 <el-tag type="danger">{{ h.tag }}</el-tag>
-        <span v-if="h.graph_node && h.graph_node !== h.tag"
-              style="color:#c0c4cc;font-size:11px;margin-left:6px">
-          （图谱节点：{{ h.graph_node }}）
+    <div v-for="(p, i) in risk.pairs" :key="i" class="rk__item" :data-test="`pair-${i}`">
+      <div class="rk__row">
+        <div class="rk__pair"><b>{{ p.drug_a }}</b><i>↔</i><b>{{ p.drug_b }}</b></div>
+        <span v-if="p.level" class="ph-stamp" :class="stampCls(p.level)">
+          {{ LABEL[p.level] || p.level }}<template v-if="p.level"> · {{ p.level }}</template>
         </span>
-        <div style="color:#909399;font-size:12px;margin-top:4px">
-          说明书原句：{{ h.evidence || '（无）' }}
+        <span v-else class="ph-stamp ph-stamp--muted" data-test="no-record">未收录</span>
+        <span class="rk__src">{{ p.source || p.note || '—' }}</span>
+      </div>
+      <p v-if="p.risk_hint" class="rk__hint" data-test="risk-hint">{{ p.risk_hint }}</p>
+    </div>
+
+    <!-- ② 人群与过敏史 ------------------------------------------------ -->
+    <h3 class="rk__h">② 特殊人群与过敏史</h3>
+    <p v-if="!hasAnyTag" class="ph-muted">
+      还没有设置人群标签或过敏史 —— 设置了才会做这一项检查。
+    </p>
+    <template v-else>
+      <p class="rk__set">
+        已设：{{ [...(risk.population_tags || []), ...(risk.allergy_history || [])].join('、') }}
+      </p>
+      <el-empty v-if="!risk.population.length" description="你的标签在药箱里没有查到禁忌记录" />
+      <div v-for="(h, i) in risk.population" :key="i" class="rk__item" :data-test="`pop-${i}`">
+        <div class="rk__row">
+          <div class="rk__pair"><b>{{ h.drug }}</b><i>禁用于</i><b>{{ h.tag }}</b></div>
+          <span class="ph-stamp ph-stamp--danger">禁忌</span>
+          <span class="rk__src">
+            {{ h.graph_node && h.graph_node !== h.tag ? '说明书 · 已对齐' : '说明书' }}
+          </span>
         </div>
-      </el-card>
+        <p class="rk__hint">{{ h.evidence || '（无原句）' }}</p>
+      </div>
     </template>
 
-    <h3>③ 数据覆盖（<span style="color:#c0392b">请一定看这一节</span>）</h3>
-    <el-descriptions :column="2" border size="small">
-      <el-descriptions-item label="药箱药数">{{ risk.coverage.box_size }}</el-descriptions-item>
-      <el-descriptions-item label="检查的药对">{{ risk.coverage.pairs_checked }}</el-descriptions-item>
-      <el-descriptions-item label="相互作用边总数">
-        {{ risk.coverage.interaction_edges_total.toLocaleString() }}
-      </el-descriptions-item>
-      <el-descriptions-item label="人群禁忌边总数">
-        {{ risk.coverage.population_edges_total }}（high {{ risk.coverage.population_edges_high }}）
-      </el-descriptions-item>
-    </el-descriptions>
-    <el-alert type="warning" :closable="false" style="margin-top:8px"
-              :title="risk.coverage.note" />
+    <!-- ③ 覆盖度 ------------------------------------------------------ -->
+    <h3 class="rk__h">③ 数据覆盖</h3>
+    <dl class="rk__cov">
+      <div><dt>药箱药数</dt><dd>{{ risk.coverage.box_size }}</dd></div>
+      <div><dt>检查的药对</dt><dd>{{ risk.coverage.pairs_checked }}</dd></div>
+      <div><dt>相互作用边</dt><dd>{{ risk.coverage.interaction_edges_total.toLocaleString() }}</dd></div>
+      <div>
+        <dt>人群禁忌边</dt>
+        <dd>{{ risk.coverage.population_edges_total }}
+          <span class="rk__sub">high {{ risk.coverage.population_edges_high }}</span>
+        </dd>
+      </div>
+    </dl>
+    <p class="ph-hint">{{ risk.coverage.note }}</p>
   </div>
 </template>
+
+<style scoped>
+/* 行式清单：每一对药占一行，等级在右成"一列章"。
+   比逐对一张小卡紧凑得多——药箱有 6 对时，原来要滚三屏。 */
+.rk__h {
+  display: flex; align-items: baseline; gap: var(--ph-s2);
+  margin: var(--ph-s5) 0 var(--ph-s2);
+  font-size: 13px; font-weight: 650;
+  color: var(--ph-ink);
+}
+.rk__h:first-child { margin-top: 0; }
+.rk__n { font-size: 11.5px; font-weight: 500; color: var(--ph-ink-3); }
+
+.rk__item { border-bottom: 1px solid var(--ph-line); padding: 9px 0; }
+.rk__item:last-child { border-bottom: 0; }
+.rk__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 112px;
+  align-items: center; gap: 10px;
+}
+.rk__pair { font-size: 13px; color: var(--ph-ink); }
+.rk__pair b { font-weight: 600; }
+.rk__pair i { font-style: normal; color: var(--ph-ink-3); margin: 0 6px; }
+.rk__src {
+  font-size: 10.5px; color: var(--ph-ink-3);
+  text-align: right; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.rk__hint {
+  margin: 5px 0 0;
+  font-size: 12px; line-height: 1.75;
+  color: var(--ph-ink-2);
+}
+.rk__set { margin: 0 0 var(--ph-s2); font-size: 12px; color: var(--ph-ink-2); }
+
+/* 覆盖度：四格数字，竖排标签。这段是免责的依据，必须一眼看到 */
+.rk__cov {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0; margin: 0 0 var(--ph-s2);
+  border-top: 1px solid var(--ph-line);
+}
+.rk__cov div { padding: 10px 10px 10px 0; border-bottom: 1px solid var(--ph-line); }
+.rk__cov dt { font-size: 10.5px; color: var(--ph-ink-3); margin-bottom: 4px; }
+.rk__cov dd {
+  margin: 0; font-size: 16px; font-weight: 650;
+  color: var(--ph-ink); letter-spacing: -.01em;
+}
+.rk__sub { font-size: 10.5px; font-weight: 400; color: var(--ph-ink-3); margin-left: 4px; }
+
+@media (max-width: 900px) {
+  .rk__row { grid-template-columns: minmax(0, 1fr) auto; }
+  .rk__src { display: none; }
+  .rk__cov { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>

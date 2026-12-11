@@ -1,5 +1,5 @@
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import api, { humanizeError } from '../api'
 import { levelLabel } from '../labels'
@@ -15,7 +15,6 @@ const tags = ref([])
 const allergyTags = ref([])
 const q = ref('')
 const hits = ref([])
-const busy = ref(false)
 //: 检索的三态。**必须都记下来**，否则页面无法区分
 //: 「没点」「没找到」「报错了」——而用户看到的都是"没反应"。
 const searching = ref(false)
@@ -23,6 +22,20 @@ const searched = ref(false)
 const lastQ = ref('')
 //: 检索的总数与被截断标记（后端返回）。**截断必须显示出来**，见 search() 里的说明。
 const meta = ref({ total: 0, truncated: false, matchedBy: null })
+
+//: 药箱里已有的 id 集合。
+//: 候选列表里已加入的那条要标出来并禁用——不然用户会重复点，
+//: 后端返回 409，界面上看起来像"加不进去"。
+const boxIds = computed(() => new Set((box.value || []).map((b) => b.drug_id)))
+
+//: 把输入框清空 = 回到初始态。
+//: 不然上一次的"共 N 条"或"没找到"会一直挂在页面上，看起来像在说当前输入。
+watch(q, (v) => {
+  if (v.trim()) return
+  hits.value = []
+  searched.value = false
+  meta.value = { total: 0, truncated: false, matchedBy: null }
+})
 
 
 //: 右侧顶部的汇总条。为什么需要：原来的层级是"先看 ① 的逐对列表"，
@@ -88,18 +101,29 @@ async function search() {
   }
 }
 
+//: 每次"加入"只让被点的那一个按钮转圈。
+//: 原来共用一个 busy，点一个药所有候选按钮一起 loading，看起来像整页卡住。
+const addingId = ref('')
+
 async function add(id) {
-  busy.value = true
+  addingId.value = id
   try {
     await api.post('/medicine-box', { drug_id: id })
     ElMessage.success('已加入药箱')
-    hits.value = []
-    q.value = ''
+    // ⚠️ **不要再清空 hits / q**。
+    //    原来这里清空搜索结果，却没清 `searched` 标记 ——
+    //    于是页面同时显示两条互相打架的信息：
+    //      药箱里有「卡维地洛片」＋「图谱里没有以「卡维」开头的药物」。
+    //    用户报的正是这个：明明加进去了，提示却说查不到。
+    //    现在保留结果列表，把已加入的那条标成"已在药箱"并禁用——
+    //    药箱本来就要连加好几个药，逐条加比每次重搜顺手。
     await load()
   } catch (e) {
     // 同样**不要**把 detail 直接甩给用户：422 的 detail 是数组（见 src/api.js 的说明）
     ElMessage.error(humanizeError(e))
-  } finally { busy.value = false }
+  } finally {
+    addingId.value = ''
+  }
 }
 
 async function remove(id) {
@@ -181,13 +205,15 @@ const graph = computed(() => {
         <el-alert v-if="meta.truncated" type="warning" :closable="false"
                     style="margin-bottom:6px" data-test="search-truncated"
                     :title="`共 ${meta.total} 条，只显示了前 ${hits.length} 条 —— 请多输几个字缩小范围`" />
-          <span v-else style="color:#909399;font-size:12px">
+          <span v-else class="ph-muted">
             共 {{ meta.total }} 条
           </span>
           <div style="margin-top:6px">
             <el-button v-for="h in hits" :key="h.id" size="small" style="margin:4px"
-                       :loading="busy" @click="add(h.id)">
-              + {{ h.name }}
+                       :loading="addingId === h.id"
+                       :disabled="boxIds.has(h.id)"
+                       @click="add(h.id)">
+              {{ boxIds.has(h.id) ? h.name + '（已加入）' : '+ ' + h.name }}
             </el-button>
           </div>
         </div>
@@ -196,15 +222,23 @@ const graph = computed(() => {
                   :title="`图谱里没有以「${lastQ}」开头的药物。换个前缀试试（如只输前两个字）。`" />
         <el-divider />
         <el-empty v-if="!box.length" description="药箱是空的" />
-        <div v-for="b in box" :key="b.drug_id" style="margin-bottom:6px"
-             :data-test="'box-' + b.drug_name">
-          <el-tag closable @close="remove(b.drug_id)">{{ b.drug_name }}</el-tag>
+        <!-- 药名用"药袋标签"而不是可关闭的 el-tag：
+             el-tag 的 × 太小、颜色又跟着主题走，一排药名看起来像"筛选条件"。
+             这里是**一位用户在吃的药**，形状该像药袋上贴的那张纸。 -->
+        <div v-if="box.length" class="mb-drugs">
+          <span v-for="b in box" :key="b.drug_id"
+                class="ph-pouch ph-pouch--tilt" :data-test="'box-' + b.drug_name">
+            {{ b.drug_name }}
+            <button type="button" class="ph-pouch__x"
+                    :aria-label="`从药箱移除 ${b.drug_name}`"
+                    @click="remove(b.drug_id)">×</button>
+          </span>
         </div>
         <el-divider />
         <!-- 决策 #42：人群与过敏史**分开两个选择器**，且每个选项自带**图谱覆盖度**。
              覆盖度必须显示：`儿童`/`老年`/… 在图里一条边都没有，
              只说「标了就会查」会让用户得到"没查到风险"＝假的安全感。 -->
-        <div style="font-size:13px;color:#606266;margin-bottom:4px">
+        <div class="mb-label">
           我的人群（括号里是该标签在图谱里的禁忌边数）
         </div>
         <el-select v-model="tags" multiple size="small" style="width:100%"
@@ -212,7 +246,7 @@ const graph = computed(() => {
           <el-option v-for="v in popVocab" :key="v.tag" :label="tagLabel(v)"
                      :value="v.tag" />
         </el-select>
-        <div style="font-size:13px;color:#606266;margin:8px 0 4px">
+        <div class="mb-label">
           我的过敏史
         </div>
         <el-select v-model="allergyTags" multiple size="small" style="width:100%"
@@ -247,11 +281,11 @@ const graph = computed(() => {
             </div>
           </div>
         <RiskCard :risk="risk" />
-        <h3>④ 证据子图</h3>
+        <h3 class="mb-h">④ 证据子图</h3>
         <EvidenceGraph :graph="graph" />
         <el-alert type="error" :closable="false" style="margin-top:12px"
                   :title="risk.disclaimer" />
-        <p style="color:#909399;font-size:12px">{{ risk.attribution }}</p>
+        <p class="ph-muted">{{ risk.attribution }}</p>
       </el-card>
       <el-card v-else><el-skeleton :rows="6" animated /></el-card>
     </el-col>
@@ -260,7 +294,9 @@ const graph = computed(() => {
 </template>
 
 <style scoped>
-/* 汇总条：结论先行的五格 */
+/* 汇总条：结论先行的五格。
+   不做五个"小卡片"——底色一填，五格就和下面的清单抢注意力；
+   这里只用一条 2px 竖线做分隔，数字本身够大就够醒目。 */
 .mb-sum {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -270,23 +306,24 @@ const graph = computed(() => {
   border-bottom: 1px solid var(--ph-line);
 }
 .mb-sum__i {
-  padding: var(--ph-s2) var(--ph-s3);
-  border-radius: 8px;
-  background: #fbfcfe;
-  border-left: 3px solid var(--ph-line);
+  padding: 2px 0 2px 12px;
+  border-radius: 0;
+  background: transparent;
+  border-left: 2px solid var(--ph-line-strong);
 }
 .mb-sum__i b {
   display: block;
-  font-size: 22px;
+  font-size: 24px;
   line-height: 1.2;
   font-weight: 700;
   color: var(--ph-ink);
   font-variant-numeric: tabular-nums;
+  letter-spacing: -.02em;
 }
 .mb-sum__i span {
   display: block;
-  margin-top: 2px;
-  font-size: 11.5px;
+  margin-top: 3px;
+  font-size: 11px;
   color: var(--ph-ink-3);
 }
 /* 有风险时那一格才染色——**颜色只在有问题时出现**，平时是灰线 */
@@ -295,8 +332,23 @@ const graph = computed(() => {
 .mb-sum__i--warn { border-left-color: var(--ph-warn); }
 .mb-sum__i--warn b { color: var(--ph-warn); }
 
+/* 药袋标签排成一行一行的，像药盒上贴的标签 */
+.mb-drugs {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin-bottom: var(--ph-s2);
+}
+.mb-h {
+  margin: var(--ph-s5) 0 var(--ph-s2);
+  font-size: 13px; font-weight: 650;
+  color: var(--ph-ink);
+}
+.mb-label {
+  font-size: 12px; color: var(--ph-ink-2);
+  margin: var(--ph-s4) 0 5px;
+}
+
 @media (max-width: 900px) {
   .mb-sum { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .mb-sum__i b { font-size: 18px; }
+  .mb-sum__i b { font-size: 20px; }
 }
 </style>

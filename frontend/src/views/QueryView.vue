@@ -86,9 +86,13 @@ async function checkInteraction() {
   }
 }
 
-//: 严重程度 → 标签颜色。**未收录不用绿色**（绿色＝安全，而我们并不知道安全）。
-const LEVEL_TAG = { Major: 'danger', Moderate: 'warning', Minor: 'info',
-                    Unknown: 'warning' }
+//: 严重程度 → 印章的形制。
+//: **未收录不用绿色**（绿色＝安全，而我们并不知道安全），用中性虚线章。
+function stampCls(lv) {
+  if (lv === 'Major') return 'ph-stamp--danger'
+  if (lv === 'Moderate') return 'ph-stamp--warn'
+  return 'ph-stamp--muted'
+}
 </script>
 
 <template>
@@ -175,16 +179,17 @@ const LEVEL_TAG = { Major: 'danger', Moderate: 'warning', Minor: 'info',
       </div>
 
       <div v-if="inter" style="margin-top:14px" data-test="interaction-result">
-        <div style="font-size:15px;margin-bottom:6px">
-          <b>{{ inter.drug_a }}</b> ↔ <b>{{ inter.drug_b }}</b>
-          <el-tag v-if="inter.found" :type="LEVEL_TAG[inter.level] || 'info'"
-                  style="margin-left:8px" data-test="level-tag">
-            {{ inter.level_label }}（{{ inter.level }}）
-          </el-tag>
-          <!-- ⚠️ 未收录用**灰色**。绿色在中文 UI 里＝安全＝可以同服，
+        <div class="qv__head">
+          <b>{{ inter.drug_a }}</b> <i>↔</i> <b>{{ inter.drug_b }}</b>
+          <span v-if="inter.found" class="ph-stamp" :class="stampCls(inter.level)"
+                data-test="level-tag">
+            {{ inter.level_label }}<template v-if="inter.level"> · {{ inter.level }}</template>
+          </span>
+          <!-- ⚠️ 未收录用**灰色虚线章**。绿色在中文 UI 里＝安全＝可以同服，
                而"图谱没收录"和"没有相互作用"在这里根本分不开。 -->
-          <el-tag v-else type="info" effect="plain" style="margin-left:8px"
-                  data-test="level-tag">{{ inter.level_label }}</el-tag>
+          <span v-else class="ph-stamp ph-stamp--muted" data-test="level-tag">
+            {{ inter.level_label }}
+          </span>
         </div>
         <div v-if="inter.note" style="color:#909399;font-size:12px">
           {{ inter.note }}
@@ -204,29 +209,15 @@ const LEVEL_TAG = { Major: 'danger', Moderate: 'warning', Minor: 'info',
 </template>
 
 <style scoped>
+/* 示例入口（.ph-examples / .ph-chip）已收到 theme.css：
+   查询页与图谱页原来各写一份，改一处总忘另一处。这里只留本页特有的样式。 */
 
-/* ── 示例入口：首屏只有输入框时，给出可以直接点的例子 ───────────
-   为什么要有：这两页在没查询前是"两个输入框 + 一大片空白"，
-   用户既不知道该问什么，也看不出这页能做什么。 */
-.ph-examples {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
-  margin-top: var(--ph-s2);
+/* 结果标题行：药名 + 印章 + 来源，一行读下来 */
+.qv__head {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin-bottom: var(--ph-s2);
+  font-size: 14px;
 }
-.ph-examples span { font-size: 12px; color: var(--ph-ink-3); }
-.ph-chip {
-  appearance: none;
-  padding: 4px 10px;
-  border: 1px solid var(--ph-line);
-  border-radius: 999px;
-  background: var(--ph-surface);
-  color: var(--ph-ink-2);
-  font-family: inherit; font-size: 12.5px;
-  cursor: pointer;
-  transition: border-color .16s ease, color .16s ease, background .16s ease;
-}
-.ph-chip:hover {
-  border-color: var(--ph-brand);
-  color: var(--ph-brand);
-  background: var(--ph-brand-soft);
-}
+.qv__head b { font-weight: 650; }
+.qv__head i { font-style: normal; color: var(--ph-ink-3); }
 </style>

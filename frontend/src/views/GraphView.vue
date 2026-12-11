@@ -196,27 +196,7 @@ function asGraph(d) {
 </template>
 
 <style scoped>
-
-/* ── 示例入口：首屏只有输入框时，给出可以直接点的例子 ─────────── */
-.ph-examples {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
-  margin-top: var(--ph-s2);
-}
-.ph-examples span { font-size: 12px; color: var(--ph-ink-3); }
-.ph-chip {
-  appearance: none;
-  padding: 4px 10px;
-  border: 1px solid var(--ph-line);
-  border-radius: 999px;
-  background: var(--ph-surface);
-  color: var(--ph-ink-2);
-  font-family: inherit; font-size: 12.5px;
-  cursor: pointer;
-  transition: border-color .16s ease, color .16s ease, background .16s ease;
-}
-.ph-chip:hover {
-  border-color: var(--ph-brand);
-  color: var(--ph-brand);
-  background: var(--ph-brand-soft);
-}
+/* 示例入口（.ph-examples / .ph-chip）已收到 theme.css——
+   这一页原来是"两个输入框 + 一大片空白"，示例词就是为了让人知道能查什么。
+   样式共用后，改一处不会再漏另一页。 */
 </style>
