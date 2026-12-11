@@ -35,22 +35,26 @@ const rels = computed(() =>
 //: ⚠️ 「判定」与「能否清洗」这两列是**人工判断**，来自 docs/图谱质量报告.md，
 //: 不是脚本算出来的。脚本只给数字——**数字不会告诉你该不该删**。
 //: 把判断和数字并排放在一起，是为了让看的人分清哪部分是事实、哪部分是结论。
+//:
+//: 颜色只标"结论的三种状态"，不用 ✅/❌ 表情：
+//:   ok=可以清洗、no=不该动、fix=要改的是判据或槽位。
+//: 表情在表格里大小不齐、还带自己的配色，会破坏这一页"克制"的基调。
 const VERDICTS = [
-  { key: 'self_loop', name: '自环', verdict: '确定的图论错误', can: '✅ 可以',
+  { key: 'self_loop', name: '自环', verdict: '确定的图论错误', can: '可以清洗', tone: 'ok',
     why: '一个疾病不可能是自己的伴随疾病（上游 OpenCMKG 的缺陷）' },
   { key: 'dosage_split', name: '剂型分裂', verdict: '数据固有形状，不该合并',
-    can: '❌ 不该清洗',
+    can: '不该清洗', tone: 'no',
     why: '每个剂型都是独立注册药品；要的是实体链接归一化，不是合并节点' },
   { key: 'junk_concat', name: '拼接垃圾 · 截断碎片', verdict: '真垃圾',
-    can: '✅ 可以', why: '18AA-Ⅰ / Ⅰ / SP 这类碎片被当成了药' },
-  { key: 'junk_concat', name: '拼接垃圾 · 超长 ≥12 字', verdict: '⚠️ 精度低',
-    can: '❌ 判据要重写',
+    can: '可以清洗', tone: 'ok', why: '18AA-Ⅰ / Ⅰ / SP 这类碎片被当成了药' },
+  { key: 'junk_concat', name: '拼接垃圾 · 超长 ≥12 字', verdict: '精度低',
+    can: '判据要重写', tone: 'fix',
     why: '多数是合法疫苗株名（甲型流感病毒A/越南/1194/2004(H5N1)株抗原…）；' +
          '少数是「整理者的注释混进了名字」' },
   { key: 'person_noise', name: '人名噪声', verdict: '实测为 0，该靶点不成立',
-    can: '—', why: '带 医生/教授/氏 标记的一个都没有（是 0，不是"未发现"）' },
+    can: '—', tone: 'none', why: '带 医生/教授/氏 标记的一个都没有（是 0，不是"未发现"）' },
   { key: 'oov', name: 'OOV 实体', verdict: 'schema 与抽取目标未对齐',
-    can: '❌ 要改的是槽位定义',
+    can: '要改槽位定义', tone: 'fix',
     why: '样本里有 基因型/检查指标/过敏史 —— 既不是疾病也不是人群' },
 ]
 
@@ -113,7 +117,7 @@ const junkLong = computed(() => num('junk_concat', 'too_long_count'))
 
     <el-card v-if="q" shadow="never" style="margin-top:14px">
       <template #header>
-        五个靶点（<span style="color:#c0392b">数字是脚本算的，判定是人下的</span>）
+        五个靶点（<span class="db-warn">数字是脚本算的，判定是人下的</span>）
       </template>
       <el-table :data="VERDICTS" size="small" data-test="verdict-table">
         <el-table-column prop="name" label="靶点" width="150" />
@@ -134,10 +138,14 @@ const junkLong = computed(() => num('junk_concat', 'too_long_count'))
           </template>
         </el-table-column>
         <el-table-column prop="verdict" label="判定" width="200" />
-        <el-table-column prop="can" label="能否直接用于清洗" width="150" />
+        <el-table-column label="能否直接用于清洗" width="150">
+          <template #default="{ row }">
+            <span class="db-can" :class="`db-can--${row.tone}`">{{ row.can }}</span>
+          </template>
+        </el-table-column>
         <el-table-column prop="why" label="依据" />
       </el-table>
-      <p style="color:#909399;font-size:12px;margin:8px 0 0">
+      <p class="ph-muted" style="margin:8px 0 0">
         详见 <code>docs/图谱质量报告.md</code>。完整清单（含每个靶点的样例）在下面。
       </p>
     </el-card>
@@ -167,28 +175,42 @@ const junkLong = computed(() => num('junk_concat', 'too_long_count'))
 
 <style scoped>
 .samp {
-  background: #f5f7fa;
+  background: #f5f5f2;
   padding: 8px;
   border-radius: 4px;
-  font-size: 12px;
+  font-family: var(--ph-mono);
+  font-size: 11.5px;
   max-height: 260px;
   overflow: auto;
   margin: 0;
 }
+/* "判定是人下的"这句用警示色，但只用一次——
+   整块都染色就等于没强调 */
+.db-warn { color: var(--ph-warn); }
+
+/* 清洗结论的三种状态：可以 / 不该动 / 要改判据。
+   颜色只区分语义，不加底色——表格里再铺浅色块就花了。 */
+.db-can { font-size: 12.5px; }
+.db-can--ok { color: var(--ph-accent); font-weight: 600; }
+.db-can--no { color: var(--ph-ink-3); }
+.db-can--fix { color: var(--ph-warn); }
+.db-can--none { color: var(--ph-ink-3); }
 </style>
 
 <style scoped>
-/* 四宫格 KPI：大数字 + 小标签，等宽数字让四列对齐 */
+/* 四宫格 KPI：大数字 + 小标签，等宽数字让四列对齐。
+   与药箱的汇总条同一套形制（无底色 + 2px 竖线）——两个页面都在"报数"，
+   形制一致，用户不用重新学怎么读。 */
 .kpi {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--ph-s4);
 }
 .kpi__item {
-  padding: var(--ph-s3) var(--ph-s4);
-  border-left: 3px solid var(--ph-brand-soft);
-  border-radius: 4px;
-  background: #fbfcfe;
+  padding: 2px 0 2px 12px;
+  border-left: 2px solid var(--ph-line-strong);
+  border-radius: 0;
+  background: transparent;
 }
 .kpi__item b {
   display: block;
