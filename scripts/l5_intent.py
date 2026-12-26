@@ -56,7 +56,7 @@ DEFINITIONS = """\
 - 适应症：某个药**能治什么病**（药 → 病）
 - 疾病用药：某个**病该用什么药**（病 → 药）
 - 药品信息：某个药本身的信息，如英文名、别名、是什么药
-- 其他：与上面都不沾边（域外问题、无法确定在问什么）
+- 其他：与上面都不沾边（包括天气、娱乐、游戏、编程、闲聊等非医药问题）
 """
 
 #: 规则法。**顺序有意义**：先判更"专"的，再判更"泛"的。
@@ -105,13 +105,15 @@ def llm_intent(client, model: str, text: str, temperature: float = 0) -> str:
     ⚠️ 解析时**按类别名匹配**而不是"取第一个词"：模型偶尔会回
     `类别：禁忌` 或 `禁忌（因为…）`，直接取第一个词会拿到 `类别'。`
     """
-    prompt = ("你要判断一句中文医药问题属于下面哪一类。\n\n"
-              f"{DEFINITIONS}\n"
-              f"问题：{text}\n\n"
-              "只输出类别名本身（六个词之一），不要解释、不要标点。")
+    system_prompt = ("你是智能用药系统的领域分类器。只有问题明确涉及药品、疾病、诊疗或用药安全时，"
+                     "才分到前五类；天气、娱乐、游戏、编程、闲聊及其他非医药内容一律分为‘其他’。"
+                     "不要把普通常识问题猜成医药问题。\n\n"
+                     f"{DEFINITIONS}\n"
+                     "只输出类别名本身（六个词之一），不要解释、不要标点。")
     resp = client.chat.completions.create(
         model=model, temperature=temperature, max_tokens=20,
-        messages=[{"role": "user", "content": prompt}])
+        messages=[{"role": "system", "content": system_prompt},
+                  {"role": "user", "content": text}])
     raw = (resp.choices[0].message.content or "").strip()
     for name in INTENTS:
         if name in raw:
