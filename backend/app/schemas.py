@@ -159,6 +159,8 @@ class DrugSearchResult(BaseModel):
     #: 值 ∈ {"pinyin", "pinyin-prefix"}。界面据此提示"已按读音找到"，
     #: 而不是让用户以为这是字面命中——**匹配方式也是结果的一部分**。
     matched_by: str | None = None
+    #: 别名词典命中时给出审核依据；具体药品仍由 items 列出供用户确认。
+    alias_match: dict[str, Any] | None = None
 
 
 class PopulationTagsUpdate(BaseModel):

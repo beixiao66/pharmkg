@@ -137,6 +137,29 @@ def main() -> int:
               and b2["items"][0]["name"] == "卡维地洛片",
               str(b2["items"]))
 
+        # ── 可审计别名：只给具体候选，不替用户选药 ──
+        for alias, prefix, min_count in (
+                ("奥司他韦", "磷酸奥司他韦", 2),
+                ("扑热息痛", "对乙酰氨基酚", 2),
+                ("二甲双胍", "盐酸二甲双胍", 2)):
+            a = client.get("/drugs/search", params={"q": alias}).json()
+            check(f"别名『{alias}』匹配到多个具体药品候选",
+                  a.get("matched_by") == "alias" and a["total"] >= min_count
+                  and all(item["name"].startswith(prefix) for item in a["items"]),
+                  f"{a['total']} 条：{[item['name'] for item in a['items'][:3]]}")
+            evidence = a.get("alias_match") or {}
+            check(f"别名『{alias}』带来源、审核状态和目标前缀",
+                  evidence.get("review_status") == "approved"
+                  and evidence.get("alias") == alias
+                  and prefix in evidence.get("target_prefixes", [])
+                  and "人工整理" in evidence.get("source", ""),
+                  str(evidence))
+        literal = client.get("/drugs/search", params={"q": "磷酸奥司他韦"}).json()
+        check("字面命中优先于别名映射",
+              literal.get("matched_by") is None and literal.get("alias_match") is None)
+        check("未命中别名的输入不会被词典硬配",
+              client.get("/drugs/search", params={"q": "完全乱打"}).json().get("alias_match") is None)
+
         # ── 拼音兜底：同音错别字（真实需求）──
         # 用户把「卡维地洛」打成「卡位低落」：读起来一样，三个字都不一样。
         # 字形匹配救不回来，靠拼音键（ka wei di luo）精确相等才能命中。

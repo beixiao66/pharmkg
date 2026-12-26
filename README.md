@@ -131,11 +131,16 @@ npm run dev          # → http://127.0.0.1:5173
 | 医生问诊 | `POST/GET /consultations` · `POST /consultations/{id}/accept` · `GET/POST /consultations/{id}/messages` · `POST /consultations/{id}/close` | 患者发起，医生接诊后双方交流；接口按账号角色与问诊参与者授权 |
 | 问答 | `POST /ask` · `POST /ask/reload-index` | 六步流水线；图谱变更后重建实体链接索引 |
 | 会话 | `POST/GET /conversations` · `GET/POST /conversations/{id}/messages` | L7；每轮落库 `rewritten_query / cypher / evidence` |
-| 检索 | `GET /drugs/search` · `GET /query/diseases` · `GET /query/disease-drugs` · `GET /query/interaction` | 药名前缀检索（**返回总数与是否截断**）、疾病查药、两药相互作用 |
+| 检索 | `GET /drugs/search` · `GET /query/diseases` · `GET /query/disease-drugs` · `GET /query/interaction` | 药名精确/前缀/拼音与别名检索（返回总数、是否截断和匹配依据）、疾病查药、两药相互作用 |
 | 药箱 | `GET/POST /medicine-box` · `DELETE /medicine-box/{drug_id}` · `GET /medicine-box/risk` · `GET /medicine-box/population-vocabulary` | 加药时**回图核 id**，不存在就 404；风险三查 |
 | 图谱 | `GET /graph/entities` · `GET /graph/subgraph` · `GET /graph/path` | 实体检索、1 跳邻域、最短路径（≤6 跳，超时与"无路径"分开报） |
 | 质量 | `GET /quality/graph` | 只读端出 `data/quality/graph_quality.json`，带 `generated_at` |
 | 健康 | `GET /health` | 两个库都连上才返回 ok |
+
+药名搜索在字面精确药名未命中后，先查询 `data/curated/drug_aliases.csv` 中**已审核**的别名，
+再回退到前缀和拼音。词典每行包含 `alias / target_prefix / source / review_status`；
+接口只返回具体药品候选与匹配依据，由用户核对剂型后选择，不自动替用户确定药品。
+当前词典是人工整理的有限示例，并非完整药品别名知识库。
 
 ## 会话与消息（L7）
 
@@ -463,6 +468,7 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 | `backend/scripts/query_selftest.py` | 查询三接口：药名前缀、疾病查药、两药相互作用 |
 | `backend/scripts/graph_selftest.py` | 图谱浏览：实体检索、邻域子图、最短路径（含超时分支） |
 | `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、澄清、多轮、证据落库 |
+| `backend/scripts/consultation_selftest.py` | 医生问诊：角色、患者/医生隔离、并发接诊、状态与消息权限（26 项） |
 | `backend/scripts/quality_selftest.py` | 质量接口与看板数据（15/15） |
 | `backend/scripts/bench_latency.py` | 各接口耗时 → `docs/性能测量报告.md` |
 | `scripts/verify_l4.py` | L4：重算已发布的每个数字 + 断言 16 条 + 核对产物零漂移（全离线） |

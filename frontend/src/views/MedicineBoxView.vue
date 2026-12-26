@@ -21,7 +21,7 @@ const searching = ref(false)
 const searched = ref(false)
 const lastQ = ref('')
 //: 检索的总数与被截断标记（后端返回）。**截断必须显示出来**，见 search() 里的说明。
-const meta = ref({ total: 0, truncated: false, matchedBy: null })
+const meta = ref({ total: 0, truncated: false, matchedBy: null, aliasMatch: null })
 const MATCH_HINT = {
   pinyin: '同音字也能查到',
   'pinyin-prefix': '按读音前缀找到',
@@ -39,7 +39,7 @@ watch(q, (v) => {
   if (v.trim()) return
   hits.value = []
   searched.value = false
-  meta.value = { total: 0, truncated: false, matchedBy: null }
+  meta.value = { total: 0, truncated: false, matchedBy: null, aliasMatch: null }
 })
 
 
@@ -94,11 +94,11 @@ async function search() {
     const { data } = await api.get('/drugs/search', { params: { q: qv } })
     hits.value = data.items
     meta.value = { total: data.total, truncated: data.truncated,
-                  matchedBy: data.matched_by || null }
+                  matchedBy: data.matched_by || null, aliasMatch: data.alias_match || null }
     searched.value = true
   } catch (e) {
     hits.value = []
-    meta.value = { total: 0, truncated: false, matchedBy: null }
+    meta.value = { total: 0, truncated: false, matchedBy: null, aliasMatch: null }
     searched.value = true
     ElMessage.error('检索失败：' + humanizeError(e))
   } finally {
@@ -206,7 +206,12 @@ const graph = computed(() => {
              否则用户会以为系统认得这个错别字 -->
         <el-alert v-if="meta.matchedBy" type="info" :closable="false"
           style="margin-bottom:6px" data-test="search-pinyin"
-          :title="`没有字面匹配，${MATCH_HINT[meta.matchedBy] || '已找到匹配'} ${meta.total} 个`" />
+          :title="meta.matchedBy === 'alias'
+            ? `没有字面匹配，已按别名「${meta.aliasMatch.alias}」匹配到 ${meta.total} 条具体药品，请核对后选择`
+            : `没有字面匹配，${MATCH_HINT[meta.matchedBy] || '已找到匹配'} ${meta.total} 个`"
+          :description="meta.matchedBy === 'alias'
+            ? `标准药名：${meta.aliasMatch.target_prefixes.join('、')} · 来源：${meta.aliasMatch.source}`
+            : ''" />
         <el-alert v-if="meta.truncated" type="warning" :closable="false"
                     style="margin-bottom:6px" data-test="search-truncated"
                     :title="`共 ${meta.total} 条，只显示了前 ${hits.length} 条 —— 请多输几个字缩小范围`" />

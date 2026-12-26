@@ -37,6 +37,7 @@ from app.config import get_settings
 from app import population
 from app.db import get_db
 from app.deps import get_current_user
+from app.drug_aliases import match_alias
 from app.models import AppUser, MedicineBox
 from app.schemas import (DrugHit, DrugSearchResult, MedicineBoxCreate,
                          MedicineBoxItem, MedicineBoxRisk,
@@ -123,7 +124,7 @@ def population_vocabulary(session) -> list[dict]:
             summary="从已有 Drug 节点里检索（决策 #16：不往图谱加数据）")
 def search_drugs(q: str = Query(min_length=1, max_length=32),
                  limit: int = Query(default=20, ge=1, le=50)) -> DrugSearchResult:
-    """按名字精确、前缀、常见盐型写法或同音检索。
+    """按精确药名、已审核别名、前缀、常见盐型写法或同音检索。
 
     ⚠️ 只用 `STARTS WITH`，不用 `CONTAINS`：`CONTAINS` 会把「卡」匹到一长串
     名字里含这个字的复方名里，用户根本没法选。前缀检索的结果集小且可控。
@@ -137,25 +138,57 @@ def search_drugs(q: str = Query(min_length=1, max_length=32),
     排序改成 **精确命中优先 → 短名 → 字典序**（原来是单纯的 `size(name), name`，
     即最短优先，本身没有意义，还把 5 个字的 `卡维地洛片` 挤出了前 10）。
     """
-    order = ("ORDER BY CASE WHEN d.name = $q THEN 0 ELSE 1 END, "
-             "size(d.name), d.name")
+    order = "ORDER BY size(d.name), d.name"
     drv = _driver()
     try:
         with drv.session() as s:
             # ⚠️ 排除 quality='junk' 的药名（见 scripts/flag_junk_nodes.py）。
             #    否则用户能检索到并加进药箱一个叫 `30R`/`SP`/`冻干` 的"药"，
             #    之后整条风险链路都在算一个不存在的东西。
-            total = s.run("MATCH (d:Drug) WHERE (d.name = $q "
-                          "OR d.name STARTS WITH $q) "
-                          "AND coalesce(d.quality,'ok') <> 'junk' "
-                          "RETURN count(d) AS c", q=q).single()["c"]
-            rows = list(s.run(
-                "MATCH (d:Drug) WHERE (d.name = $q OR d.name STARTS WITH $q) "
-                "AND coalesce(d.quality,'ok') <> 'junk' "
-                "RETURN d.id AS id, d.name AS name, d.name_en AS name_en "
-                + order + " LIMIT $lim", q=q, lim=limit))
-
+            rows = []
+            total = 0
             matched_by = None
+            alias_match = None
+            exact_rows = list(s.run(
+                "MATCH (d:Drug) WHERE d.name = $q "
+                "AND coalesce(d.quality,'ok') <> 'junk' "
+                "RETURN d.id AS id, d.name AS name, d.name_en AS name_en", q=q))
+            if exact_rows:
+                rows, total = exact_rows[:limit], len(exact_rows)
+            else:
+                # 已审核别名先于前缀：避免「二甲双胍」只命中复方制剂，
+                # 却漏掉盐酸二甲双胍普通片等实际候选。
+                entries = match_alias(q)
+                prefixes = list(dict.fromkeys(entry.target_prefix for entry in entries))
+                if prefixes:
+                    alias_rows = list(s.run(
+                        "MATCH (d:Drug) WHERE any(prefix IN $prefixes "
+                        "WHERE d.name STARTS WITH prefix) "
+                        "AND coalesce(d.quality,'ok') <> 'junk' "
+                        "RETURN d.id AS id, d.name AS name, d.name_en AS name_en "
+                        "ORDER BY size(d.name), d.name", prefixes=prefixes))
+                    if alias_rows:
+                        rows = alias_rows[:limit]
+                        total = len(alias_rows)
+                        matched_by = "alias"
+                        alias_match = {
+                            "alias": entries[0].alias,
+                            "target_prefixes": prefixes,
+                            "source": "；".join(dict.fromkeys(entry.source for entry in entries)),
+                            "review_status": "approved",
+                        }
+
+            if total == 0:
+                total = s.run(
+                    "MATCH (d:Drug) WHERE d.name STARTS WITH $q "
+                    "AND coalesce(d.quality,'ok') <> 'junk' "
+                    "RETURN count(d) AS c", q=q).single()["c"]
+                rows = list(s.run(
+                    "MATCH (d:Drug) WHERE d.name STARTS WITH $q "
+                    "AND coalesce(d.quality,'ok') <> 'junk' "
+                    "RETURN d.id AS id, d.name AS name, d.name_en AS name_en "
+                    + order + " LIMIT $lim", q=q, lim=limit))
+
             if total == 0:
                 variants = _drug_name_variants(q)
                 if len(variants) > 1:
@@ -190,7 +223,7 @@ def search_drugs(q: str = Query(min_length=1, max_length=32),
             items=[DrugHit(id=r["id"], name=r["name"], name_en=r["name_en"])
                    for r in rows],
             total=total, limit=limit, truncated=total > len(rows),
-            matched_by=matched_by)
+            matched_by=matched_by, alias_match=alias_match)
     finally:
         drv.close()
 
