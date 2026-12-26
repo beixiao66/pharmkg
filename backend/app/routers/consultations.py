@@ -24,8 +24,7 @@ def _require_role(user: AppUser, role: str) -> None:
 def _owned_or_assigned(db: Session, user: AppUser, consultation_id: int) -> Consultation:
     query = select(Consultation).where(Consultation.id == consultation_id)
     if user.role == "doctor":
-        query = query.where(or_(Consultation.doctor_id == user.id,
-                                Consultation.status == "open"))
+        query = query.where(Consultation.doctor_id == user.id)
     else:
         query = query.where(Consultation.user_id == user.id)
     consultation = db.execute(query).scalar_one_or_none()

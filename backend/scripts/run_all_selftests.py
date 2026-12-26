@@ -45,6 +45,7 @@ TESTS: list[tuple[str, str, Path, str]] = [
     ("L6 用药安全校验", "scripts/l6_selftest.py", BACKEND_DIR, "l6"),
     ("L7 会话管理", "scripts/l7_selftest.py", BACKEND_DIR, "l7"),
     ("问答接口 /ask", "scripts/l9_ask_selftest.py", BACKEND_DIR, "ask"),
+    ("医生问诊权限与状态", "scripts/consultation_selftest.py", BACKEND_DIR, "consult"),
     ("图谱质量接口", "scripts/quality_selftest.py", BACKEND_DIR, "quality"),
     ("医药查询接口", "scripts/query_selftest.py", BACKEND_DIR, "query"),
     ("图谱浏览接口", "scripts/graph_selftest.py", BACKEND_DIR, "graph"),
@@ -62,7 +63,7 @@ def main(argv: list[str] | None = None) -> int:
 
     ap = argparse.ArgumentParser(description="一键跑完全部自测")
     ap.add_argument("--only", nargs="*", default=None,
-                    help="只跑名字含这些关键词的（l4/l6/l7/ask/quality/query/graph）")
+                    help="只跑名字含这些关键词的（l4/l6/l7/ask/consult/quality/query/graph）")
     args = ap.parse_args(argv)
 
     picked = [t for t in TESTS
