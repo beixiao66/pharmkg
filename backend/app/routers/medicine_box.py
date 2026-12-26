@@ -95,6 +95,18 @@ def _driver():
                                 auth=(st.neo4j_user, st.neo4j_password))
 
 
+def _drug_name_variants(name: str) -> list[str]:
+    """生成常见盐型写法的精确变体；不做编辑距离猜测。"""
+    variants = [name]
+    suffixes = ("磷酸", "盐酸", "硫酸", "枸橼酸", "富马酸", "酒石酸", "钠", "钾")
+    for suffix in suffixes:
+        if name.startswith(suffix) and len(name) > len(suffix) + 1:
+            variants.append(name[len(suffix):])
+        if name.endswith(suffix) and len(name) > len(suffix) + 1:
+            variants.append(name[:-len(suffix)])
+    return list(dict.fromkeys(variants))
+
+
 def population_vocabulary(session) -> list[dict]:
     """合法标签枚举 = **产品标签名**，并带上每个标签在图里的覆盖度。
 
@@ -111,7 +123,7 @@ def population_vocabulary(session) -> list[dict]:
             summary="从已有 Drug 节点里检索（决策 #16：不往图谱加数据）")
 def search_drugs(q: str = Query(min_length=1, max_length=32),
                  limit: int = Query(default=20, ge=1, le=50)) -> DrugSearchResult:
-    """按名字**精确或前缀**检索。
+    """按名字精确、前缀、常见盐型写法或同音检索。
 
     ⚠️ 只用 `STARTS WITH`，不用 `CONTAINS`：`CONTAINS` 会把「卡」匹到一长串
     名字里含这个字的复方名里，用户根本没法选。前缀检索的结果集小且可控。
@@ -143,6 +155,20 @@ def search_drugs(q: str = Query(min_length=1, max_length=32),
                 "RETURN d.id AS id, d.name AS name, d.name_en AS name_en "
                 + order + " LIMIT $lim", q=q, lim=limit))
 
+            matched_by = None
+            if total == 0:
+                variants = _drug_name_variants(q)
+                if len(variants) > 1:
+                    rows = list(s.run(
+                        "MATCH (d:Drug) WHERE d.name IN $names "
+                        "AND coalesce(d.quality,'ok') <> 'junk' "
+                        "RETURN d.id AS id, d.name AS name, d.name_en AS name_en "
+                        "ORDER BY size(d.name), d.name LIMIT $lim",
+                        names=variants, lim=limit))
+                    total = len(rows)
+                    if rows:
+                        matched_by = "name-variant"
+
             # ── 字面查不到时，退一步按**读音**找 ─────────────────────────
             # 真实需求：「卡维地洛」打成「卡位低落」——读起来一样，三个字都不一样。
             # 字形匹配（精确/前缀）对此无能为力，而拼音键是**精确相等**的
@@ -150,7 +176,6 @@ def search_drugs(q: str = Query(min_length=1, max_length=32),
             #
             # ⚠️ 只在**字面完全没结果**时才走这条路：能在字面上找到的药，
             #    不该被同音候选混进来（否则搜「阿司匹林」会混进同音的其他药）。
-            matched_by = None
             if total == 0:
                 names, kind = _pinyin_index().match(q, limit=limit)
                 if names:

@@ -22,6 +22,11 @@ const searched = ref(false)
 const lastQ = ref('')
 //: 检索的总数与被截断标记（后端返回）。**截断必须显示出来**，见 search() 里的说明。
 const meta = ref({ total: 0, truncated: false, matchedBy: null })
+const MATCH_HINT = {
+  pinyin: '同音字也能查到',
+  'pinyin-prefix': '按读音前缀找到',
+  'name-variant': '已按常见盐型写法匹配',
+}
 
 //: 药箱里已有的 id 集合。
 //: 候选列表里已加入的那条要标出来并禁用——不然用户会重复点，
@@ -201,7 +206,7 @@ const graph = computed(() => {
              否则用户会以为系统认得这个错别字 -->
         <el-alert v-if="meta.matchedBy" type="info" :closable="false"
           style="margin-bottom:6px" data-test="search-pinyin"
-          :title="`没有字面匹配，已按读音找到 ${meta.total} 个（同音字也能查到）`" />
+          :title="`没有字面匹配，${MATCH_HINT[meta.matchedBy] || '已找到匹配'} ${meta.total} 个`" />
         <el-alert v-if="meta.truncated" type="warning" :closable="false"
                     style="margin-bottom:6px" data-test="search-truncated"
                     :title="`共 ${meta.total} 条，只显示了前 ${hits.length} 条 —— 请多输几个字缩小范围`" />
