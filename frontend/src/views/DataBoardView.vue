@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import api, { humanizeError } from '../api'
+import { typeLabel } from '../labels'
 
 const q = ref(null)
 const busy = ref(false)
@@ -100,7 +101,9 @@ const junkLong = computed(() => num('junk_concat', 'too_long_count'))
       <el-col :span="11">
         <el-card shadow="never"><template #header>实体分布（按标签）</template>
           <el-table :data="labels" size="small" data-test="label-table">
-            <el-table-column prop="0" label="标签" />
+            <el-table-column label="标签">
+              <template #default="{ row }">{{ typeLabel(row[0]) }}</template>
+            </el-table-column>
             <el-table-column prop="1" label="数量" align="right" />
           </el-table>
         </el-card>
@@ -108,7 +111,9 @@ const junkLong = computed(() => num('junk_concat', 'too_long_count'))
       <el-col :span="13">
         <el-card shadow="never"><template #header>关系分布（前 10 类）</template>
           <el-table :data="rels" size="small">
-            <el-table-column prop="0" label="关系类型" />
+            <el-table-column label="关系类型">
+              <template #default="{ row }">{{ typeLabel(row[0]) }}</template>
+            </el-table-column>
             <el-table-column prop="1" label="数量" align="right" />
           </el-table>
         </el-card>

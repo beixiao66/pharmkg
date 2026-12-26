@@ -36,7 +36,7 @@ const ICONS = {
 
 const NAV = [
   { k: 'ask', t: '智能问答' },
-  { k: 'query', t: '医药查询' },
+  { k: 'query', t: '用药查询' },
   { k: 'box', t: '我的药箱' },
   { k: 'graph', t: '图谱浏览' },
   { k: 'board', t: '数据看板' },

@@ -98,7 +98,7 @@ function stampCls(lv) {
 <template>
   <div>
     <header class="ph-page">
-      <h1>医药查询</h1>
+      <h1>用药查询</h1>
       <p>按病查推荐用药，或查两两药物之间的相互作用。</p>
     </header>
     <el-card shadow="never" style="margin-bottom:14px">
