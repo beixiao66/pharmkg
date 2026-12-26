@@ -21,7 +21,8 @@ const summary = computed(() => {
 const reminders = computed(() => {
   const entries = []
   for (const pair of risk.value?.pairs || []) {
-    if (pair.level === 'Major' || pair.level === 'Moderate' || !pair.level) {
+    if (pair.level === 'Major' || pair.level === 'Moderate'
+        || pair.level === 'Unknown' || !pair.level) {
       entries.push({
         title: `${pair.drug_a} + ${pair.drug_b}`,
         detail: pair.risk_hint || pair.note || pair.level_label,
@@ -91,7 +92,7 @@ onMounted(load)
 
     <el-card shadow="never" class="board-section">
       <template #header>需要留意</template>
-      <el-empty v-if="!reminders.length" description="当前没有高风险、中等风险或未收录组合提醒。" />
+      <el-empty v-if="!reminders.length" description="当前没有高风险、中等风险、未知程度或未收录组合提醒；没有提醒不代表安全。" />
       <el-table v-else :data="reminders" size="small">
         <el-table-column prop="title" label="药物组合 / 提醒" min-width="190" />
         <el-table-column label="图谱结果" width="130">

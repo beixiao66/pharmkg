@@ -367,9 +367,14 @@ def check_risk(user: AppUser = Depends(get_current_user),
                             #    会被读成「可以一起吃」——而"没查到"和"没有"
                             #    在这里根本分不开（全图只有 15 万条 DDInter 边）。
                             note="" if hit else "图谱未收录这对组合的相互作用",
-                            risk_hint="" if hit else
-                            "图谱未收录 ≠ 可以同服。可能只是数据未覆盖，"
-                            "请以说明书与医生/药师判断为准。"))
+                            risk_hint=(
+                                "图谱有收录，但严重程度未知；请勿据此认为安全，"
+                                "请咨询医生或药师。"
+                                if hit and hit.get("level") in (None, "", "Unknown")
+                                else "" if hit else
+                                "图谱未收录 ≠ 可以同服。可能只是数据未覆盖，"
+                                "请以说明书与医生/药师判断为准。"
+                            )))
                 pairs.sort(key=lambda p: (LEVEL_ORDER[p.level], p.drug_a))
 
                 # ── 人群禁忌 ──

@@ -44,7 +44,7 @@ const hasAnyTag = computed(() =>
       <p class="rk__set">
         已设：{{ [...(risk.population_tags || []), ...(risk.allergy_history || [])].join('、') }}
       </p>
-      <el-empty v-if="!risk.population.length" description="你的标签在药箱里没有查到禁忌记录" />
+      <el-empty v-if="!risk.population.length" description="没有查到相关禁忌记录，不代表一定安全，请结合说明书咨询医生或药师" />
       <div v-for="(h, i) in risk.population" :key="i" class="rk__item" :data-test="`pop-${i}`">
         <div class="rk__row">
           <div class="rk__pair"><b>{{ h.drug }}</b><i>禁用于</i><b>{{ h.tag }}</b></div>
