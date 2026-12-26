@@ -1,12 +1,12 @@
 # 智能用药系统 前端
 
-Vite + Vue 3 + Element Plus + AntV G6。系统提供六个用户功能模块：
+Vite + Vue 3 + Element Plus + AntV G6。侧栏五个入口；“问答服务”内用标签切换 AI 与真人医生：
 
 | 页面 | 文件 | 要点 |
 |---|---|---|
 | 登录 / 注册 | `views/LoginView.vue` | 左右分栏，左栏讲清"这个系统做什么、什么时候不该用" |
-| 智能问答 | `views/AskView.vue` | 左对话 / 右证据**两栏**；证据常驻；域外问题拒答 |
-| 医生问诊 | `views/ConsultationView.vue` | 患者发起，医生接诊后真人交流 |
+| 智能问答 | `views/AskView.vue` | 问答服务的“AI 智能问答”标签；左对话 / 右证据，域外问题拒答 |
+| 医生问诊 | `views/ConsultationView.vue` | 问答服务的“医生在线问诊”标签；患者发起，医生接诊后真人交流 |
 | 用药查询 | `views/QueryView.vue` | 药名前缀检索、疾病查推荐药、两药相互作用 |
 | 我的药箱 | `views/MedicineBoxView.vue` | 药箱管理、两两相互作用、人群与过敏禁忌、覆盖率 |
 | 图谱浏览 | `views/GraphView.vue` | 实体检索、邻域子图、两点最短路径 |

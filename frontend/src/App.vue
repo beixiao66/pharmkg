@@ -36,8 +36,7 @@ const ICONS = {
 }
 
 const NAV = [
-  { k: 'ask', t: '智能问答' },
-  { k: 'consult', t: '医生问诊' },
+  { k: 'ask', t: '问答服务' },
   { k: 'query', t: '用药查询' },
   { k: 'box', t: '我的药箱' },
   { k: 'graph', t: '图谱浏览' },
@@ -45,10 +44,17 @@ const NAV = [
 ]
 const TABS = NAV.map((n) => n.k)
 const savedTab = localStorage.getItem('smartmed:tab') || ''
+const initialTab = savedTab === 'consult' ? 'ask' : savedTab
 
 const token = ref(localStorage.getItem('token') || '')
 //: **记住上次所在的页签**：刷新后回到同一页，而不是被弹回"智能问答"。
-const tab = ref(TABS.includes(savedTab) ? savedTab : 'ask')
+const tab = ref(TABS.includes(initialTab) ? initialTab : 'ask')
+const askMode = ref(savedTab === 'consult'
+  ? 'doctor'
+  : (localStorage.getItem('smartmed:ask-mode') || 'ai'))
+watch(askMode, (value) => {
+  try { localStorage.setItem('smartmed:ask-mode', value) } catch { /* 隐私模式 */ }
+})
 watch(tab, (v) => {
   try { localStorage.setItem('smartmed:tab', v) } catch { /* 隐私模式下可能抛 */ }
 })
@@ -146,9 +152,32 @@ function logout() {
            中间被挤窄、证据栏只有 340 装不下多节点图。
            只给这一页放宽，表格页（看板/查询）仍然保持 1180——
            那些页面要的是可读的行长，不是更大的画布。 -->
-      <div class="main__inner" :class="{ 'main__inner--wide': tab === 'ask' }">
-        <AskView v-if="tab === 'ask'" />
-        <ConsultationView v-else-if="tab === 'consult'" :role="role" />
+      <div class="main__inner" :class="{ 'main__inner--wide': tab === 'ask' && askMode === 'ai' }">
+        <section v-if="tab === 'ask'" class="qa-workspace">
+          <div class="qa-switch" role="tablist" aria-label="选择问答方式">
+            <button type="button" role="tab" :aria-selected="askMode === 'ai'"
+                    :class="['qa-switch__tab', { active: askMode === 'ai' }]"
+                    data-test="ask-tab-ai" @click="askMode = 'ai'">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v8a2.5 2.5 0 0 1-2.5 2.5H11l-4.5 4v-4H6.5A2.5 2.5 0 0 1 4 13.5Z" />
+                <path d="M8 8h8M8 11h5" />
+              </svg>
+              AI 智能问答
+            </button>
+            <button type="button" role="tab" :aria-selected="askMode === 'doctor'"
+                    :class="['qa-switch__tab', { active: askMode === 'doctor' }]"
+                    data-test="ask-tab-doctor" @click="askMode = 'doctor'">
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M8 3.5v4a4 4 0 0 0 8 0v-4M6 3.5h4M14 3.5h4M12 11.5v2a5 5 0 0 0 10 0v-1" />
+                <circle cx="20" cy="10" r="1" />
+                <path d="M8.5 20.5h7M12 17v3.5" />
+              </svg>
+              医生在线问诊
+            </button>
+          </div>
+          <AskView v-if="askMode === 'ai'" />
+          <ConsultationView v-else :role="role" />
+        </section>
         <QueryView v-else-if="tab === 'query'" />
         <GraphView v-else-if="tab === 'graph'" />
         <DataBoardView v-else-if="tab === 'board'" />
@@ -278,6 +307,41 @@ function logout() {
 /* 1440 是"再多就该分行"的界线：左栏约 930、证据栏 440。
    窗口更窄时按 min() 自适应，不会出现横向滚动。 */
 .main__inner--wide { max-width: 1440px; }
+.qa-switch {
+  display: inline-flex;
+  gap: 4px;
+  padding: 4px;
+  margin-bottom: var(--ph-s4);
+  border: 1px solid var(--ph-line);
+  border-radius: 8px;
+  background: var(--ph-surface);
+}
+.qa-switch__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 5px;
+  color: var(--ph-ink-3);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: 14px;
+}
+.qa-switch__tab svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.qa-switch__tab:hover { color: var(--ph-ink); }
+.qa-switch__tab.active { color: var(--ph-brand); font-weight: 600; background: var(--ph-brand-soft); }
+.qa-switch__tab:focus-visible { outline: 2px solid var(--ph-brand); outline-offset: 2px; }
 
 /* ── 窄屏：侧栏变成顶部横向条 ─────────────────────────────── */
 @media (max-width: 900px) {
