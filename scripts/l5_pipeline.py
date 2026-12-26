@@ -171,6 +171,15 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     if out["intent"] not in INTENT_LABELS:
         out["intent"] = "其他"
 
+    if out["intent"] == "其他":
+        out["step"] = "领域拒答"
+        out["answer"] = (
+            "我目前只回答药品信息、药物相互作用、适应症、疾病用药和用药禁忌相关问题。"
+            "请换成医药或用药安全方面的问题再试。"
+            f"{DISCLAIMER}")
+        out["faithful"] = True
+        return out
+
     # ── ② 实体链接 ──────────────────────────────────────────────
     allowed = INTENT_LABELS.get(out["intent"], ("Drug", "Disease", "Population"))
     ents: list[str] = []
