@@ -235,7 +235,8 @@ def set_population_tags(body: PopulationTagsUpdate,
     user.allergy_history = allergies
     db.commit()
     db.refresh(user)
-    return UserResponse(id=user.id, username=user.username,
+    return UserResponse(id=user.id, username=user.username, role=user.role or "user",
+                        hospital=user.hospital,
                         population_tags=list(user.population_tags or []),
                         allergy_history=list(user.allergy_history or []),
                         created_at=user.created_at)

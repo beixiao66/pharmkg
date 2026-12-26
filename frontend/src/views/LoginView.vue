@@ -23,6 +23,8 @@ const emit = defineEmits(['logged-in'])
 const mode = ref('login')
 const username = ref('')
 const password = ref('')
+const accountRole = ref('user')
+const hospital = ref('')
 const busy = ref(false)
 //: 提交过才显示校验错误，避免一进页面就红一片
 const touched = ref(false)
@@ -46,7 +48,8 @@ const pErr = computed(() => {
   return ''
 })
 const canSubmit = computed(() =>
-  username.value.trim().length >= 3 && password.value.length >= 6)
+  username.value.trim().length >= 3 && password.value.length >= 6 &&
+  (mode.value !== 'register' || accountRole.value !== 'doctor' || hospital.value.trim()))
 
 async function submit() {
   touched.value = true
@@ -56,11 +59,17 @@ async function submit() {
     const path = mode.value === 'login' ? '/auth/login' : '/auth/register'
     const { data } = await api.post(path, {
       username: username.value.trim(), password: password.value,
+      ...(mode.value === 'register'
+        ? { role: accountRole.value,
+            hospital: accountRole.value === 'doctor' ? hospital.value.trim() : null }
+        : {}),
     })
     localStorage.setItem('token', data.access_token)
     // 记下名字：侧栏底部要显示"当前是谁"。
     // 不做头像——一个人的学习记录不值得配一张图，名字就够了。
     if (data.username) localStorage.setItem('smartmed:user', data.username)
+    if (data.role) localStorage.setItem('smartmed:role', data.role)
+    if (data.hospital) localStorage.setItem('smartmed:hospital', data.hospital)
     ElMessage.success(`已登录：${data.username}`)
     emit('logged-in', data.access_token)
   } catch (e) {
@@ -145,6 +154,20 @@ async function submit() {
                     autocomplete="current-password"
                     data-test="password" :class="{ 'is-bad': pErr }" />
           <p v-if="pErr" class="auth__err" role="alert">{{ pErr }}</p>
+
+          <template v-if="mode === 'register'">
+            <label class="auth__label" for="ph-role">账号类型</label>
+            <el-select id="ph-role" v-model="accountRole" size="large" style="width:100%"
+                       data-test="account-role">
+              <el-option label="普通用户" value="user" />
+              <el-option label="医生" value="doctor" />
+            </el-select>
+            <template v-if="accountRole === 'doctor'">
+              <label class="auth__label" for="ph-hospital">所属医院</label>
+              <el-input id="ph-hospital" v-model="hospital" size="large"
+                        placeholder="填写医院名称" data-test="doctor-hospital" />
+            </template>
+          </template>
 
           <el-button type="primary" size="large" native-type="submit"
                      class="auth__submit" :loading="busy"

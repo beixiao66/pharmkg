@@ -34,6 +34,8 @@ class OrmResponse(BaseModel):
 class RegisterRequest(BaseModel):
     username: str = Field(min_length=3, max_length=64)
     password: str = Field(min_length=6, max_length=128)
+    role: str = Field(default="user", pattern="^(user|doctor)$")
+    hospital: str | None = Field(default=None, max_length=160)
 
 
 class LoginRequest(BaseModel):
@@ -47,13 +49,49 @@ class TokenResponse(BaseModel):
     expires_in: int
     user_id: int
     username: str
+    role: str = "user"
+    hospital: str | None = None
 
 
 class UserResponse(OrmResponse):
     id: int
     username: str
+    role: str = "user"
+    hospital: str | None = None
     population_tags: list[str]
     allergy_history: list[str]
+    created_at: datetime
+
+
+class ConsultationCreate(BaseModel):
+    subject: str = Field(min_length=2, max_length=120)
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class ConsultationResponse(OrmResponse):
+    id: int
+    user_id: int
+    doctor_id: int | None
+    subject: str
+    status: str
+    patient_name: str
+    doctor_name: str | None
+    hospital: str | None
+    last_message: str | None
+    updated_at: datetime
+
+
+class ConsultationMessageCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=4000)
+
+
+class ConsultationMessageResponse(OrmResponse):
+    id: int
+    consultation_id: int
+    sender_id: int
+    sender_name: str
+    sender_role: str
+    content: str
     created_at: datetime
 
 

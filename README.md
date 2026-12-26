@@ -8,7 +8,7 @@
 - 用**大语言模型从药品说明书抽取禁忌与特殊人群知识**，补齐公开数据缺失的部分；
 - 在此之上提供**自然语言多轮问答**、**用药安全校验**与**图谱证据可视化**。
 
-交付形态：**五页 Web 应用**（智能问答 / 医药查询 / 我的药箱 / 图谱浏览 / 数据看板）+ 一套可重跑的离线数据管线（L1–L4、L8–L9）。
+交付形态：**六个用户模块**（智能问答 / 医生问诊 / 用药查询 / 我的药箱 / 图谱浏览 / 我的用药看板）+ 一套可重跑的离线数据管线（L1–L4、L8–L9）。
 
 ## 核心设计原则
 
@@ -105,15 +105,16 @@ npm install
 npm run dev          # → http://127.0.0.1:5173
 ```
 
-五个页面与开题报告《图 4-1》的模块一一对应：
+六个功能模块：
 
 | 页面 | 对应模块 | 能做什么 |
 |---|---|---|
 | 智能问答 | 智能问答 | 单轮提问与多轮追问；**右栏常驻证据**（证据子图 + 实际执行的 Cypher + 命中行数），可点某一条答案把它钉到右栏 |
-| 医药查询 | 医药查询 | 药名检索、疾病查推荐用药、两药相互作用（等级 + 数据来源） |
+| 医药查询 | 用药查询 | 药名检索、疾病查推荐用药、两药相互作用（等级 + 数据来源） |
+| 医生问诊 | 真人在线问诊 | 普通用户发起问诊；医生账号接诊后与患者发消息，非 AI 自动回复 |
 | 我的药箱 | 用药安全 | 药箱管理、两两相互作用、人群与过敏禁忌、覆盖率如实标注 |
 | 图谱浏览 | 图谱浏览 | 实体检索、邻域子图、两点最短路径 |
-| 数据看板 | 系统支撑 | 图谱规模与质量诊断，只读端出 `data/quality/graph_quality.json` |
+| 数据看板 | 个人用药 | 当前用户药箱、相互作用风险与图谱未收录组合提醒 |
 
 > 视觉方向见 `frontend/src/styles/theme.css` 顶部说明：深钢蓝主色、卡片去阴影、圆角收到 6px，
 > 全局只保留两处装饰——风险等级用印章、药名用药袋标签。其余页面不再加装饰。
@@ -124,7 +125,8 @@ npm run dev          # → http://127.0.0.1:5173
 
 | 分组 | 接口 | 说明 |
 |---|---|---|
-| 认证 | `POST /auth/register` · `POST /auth/login` · `GET /auth/me` · `PATCH /auth/me/population-tags` | JWT + bcrypt；人群标签与过敏史是用户属性 |
+| 认证 | `POST /auth/register` · `POST /auth/login` · `GET /auth/me` · `PATCH /auth/me/population-tags` | JWT + bcrypt；支持普通用户与医生账号，医生注册需填写所属医院 |
+| 医生问诊 | `POST/GET /consultations` · `POST /consultations/{id}/accept` · `GET/POST /consultations/{id}/messages` · `POST /consultations/{id}/close` | 患者发起，医生接诊后双方交流；接口按账号角色与问诊参与者授权 |
 | 问答 | `POST /ask` · `POST /ask/reload-index` | 六步流水线；图谱变更后重建实体链接索引 |
 | 会话 | `POST/GET /conversations` · `GET/POST /conversations/{id}/messages` | L7；每轮落库 `rewritten_query / cypher / evidence` |
 | 检索 | `GET /drugs/search` · `GET /query/diseases` · `GET /query/disease-drugs` · `GET /query/interaction` | 药名前缀检索（**返回总数与是否截断**）、疾病查药、两药相互作用 |
@@ -144,7 +146,7 @@ npm run dev          # → http://127.0.0.1:5173
 $PY = ".\backend\.venv\Scripts\python.exe"
 
 cd backend
-& $PY -m alembic upgrade head          # 建表（app_user / conversation / message）
+& $PY -m alembic upgrade head          # 建表（含账号角色、医生资料与问诊消息）
 & $PY -m alembic current               # 看当前版本
 & $PY -m alembic downgrade base        # 全撤回（实测可逆）
 & $PY scripts\l7_selftest.py           # 端到端自测：33 项

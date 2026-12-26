@@ -1,15 +1,16 @@
 # 智能用药系统 前端
 
-Vite + Vue 3 + Element Plus + AntV G6。五个页面与开题报告《图 4-1》的模块一一对应：
+Vite + Vue 3 + Element Plus + AntV G6。系统提供六个用户功能模块：
 
 | 页面 | 文件 | 要点 |
 |---|---|---|
 | 登录 / 注册 | `views/LoginView.vue` | 左右分栏，左栏讲清"这个系统做什么、什么时候不该用" |
-| 智能问答 | `views/AskView.vue` | 左对话 / 右证据**两栏**；证据常驻，可把某一轮钉到右栏 |
-| 医药查询 | `views/QueryView.vue` | 药名前缀检索、疾病查推荐药、两药相互作用 |
+| 智能问答 | `views/AskView.vue` | 左对话 / 右证据**两栏**；证据常驻；域外问题拒答 |
+| 医生问诊 | `views/ConsultationView.vue` | 患者发起，医生接诊后真人交流 |
+| 用药查询 | `views/QueryView.vue` | 药名前缀检索、疾病查推荐药、两药相互作用 |
 | 我的药箱 | `views/MedicineBoxView.vue` | 药箱管理、两两相互作用、人群与过敏禁忌、覆盖率 |
 | 图谱浏览 | `views/GraphView.vue` | 实体检索、邻域子图、两点最短路径 |
-| 数据看板 | `views/DataBoardView.vue` | 图谱规模与质量诊断（只读） |
+| 数据看板 | `views/DataBoardView.vue` | 当前用户药箱与风险摘要 |
 
 组件只有两个：`EvidenceGraph.vue`（G6 环形子图，问答页与图谱页共用）、`RiskCard.vue`。
 

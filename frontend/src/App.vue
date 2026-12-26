@@ -7,6 +7,7 @@ import AskView from './views/AskView.vue'
 import DataBoardView from './views/DataBoardView.vue'
 import GraphView from './views/GraphView.vue'
 import QueryView from './views/QueryView.vue'
+import ConsultationView from './views/ConsultationView.vue'
 
 //: 侧栏导航。
 //:
@@ -36,6 +37,7 @@ const ICONS = {
 
 const NAV = [
   { k: 'ask', t: '智能问答' },
+  { k: 'consult', t: '医生问诊' },
   { k: 'query', t: '用药查询' },
   { k: 'box', t: '我的药箱' },
   { k: 'graph', t: '图谱浏览' },
@@ -58,6 +60,7 @@ watch(tab, (v) => {
 //:   · 刷新后若没有（换过浏览器、或早先版本登录过），用 /auth/me 补一次；
 //:   · **不做头像**：这不是社交产品，一个名字已经说明"这是谁的数据"。
 const user = ref(localStorage.getItem('smartmed:user') || '')
+const role = ref(localStorage.getItem('smartmed:role') || 'user')
 
 async function ensureUser() {
   if (user.value || !token.value) return
@@ -65,7 +68,9 @@ async function ensureUser() {
     const { data } = await api.get('/auth/me')
     if (data && data.username) {
       user.value = data.username
+      role.value = data.role || 'user'
       try { localStorage.setItem('smartmed:user', user.value) } catch { /* 隐私模式 */ }
+      try { localStorage.setItem('smartmed:role', role.value) } catch { /* 隐私模式 */ }
     }
   } catch {
     // 拿不到就不显示名字，绝不因为这一件事挡住任何操作
@@ -75,9 +80,11 @@ async function ensureUser() {
 watch(token, (v) => {
   if (v) {
     user.value = localStorage.getItem('smartmed:user') || ''
+    role.value = localStorage.getItem('smartmed:role') || 'user'
     ensureUser()
   } else {
     user.value = ''
+    role.value = 'user'
   }
 })
 
@@ -91,6 +98,8 @@ onUnmounted(() => window.removeEventListener('smartmed:logout', onLogout))
 function logout() {
   localStorage.removeItem('token')
   localStorage.removeItem('smartmed:user')
+  localStorage.removeItem('smartmed:role')
+  localStorage.removeItem('smartmed:hospital')
   token.value = ''
   user.value = ''
 }
@@ -139,6 +148,7 @@ function logout() {
            那些页面要的是可读的行长，不是更大的画布。 -->
       <div class="main__inner" :class="{ 'main__inner--wide': tab === 'ask' }">
         <AskView v-if="tab === 'ask'" />
+        <ConsultationView v-else-if="tab === 'consult'" :role="role" />
         <QueryView v-else-if="tab === 'query'" />
         <GraphView v-else-if="tab === 'graph'" />
         <DataBoardView v-else-if="tab === 'board'" />

@@ -25,6 +25,8 @@ def _token_response(user: AppUser) -> TokenResponse:
         expires_in=settings.jwt_expire_minutes * 60,
         user_id=user.id,
         username=user.username,
+        role=user.role or "user",
+        hospital=user.hospital,
     )
 
 
@@ -37,8 +39,13 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> TokenRespo
     两个并发注册请求都能通过"查一下有没有"，然后一个插入成功、另一个撞约束。
     先查再插只是把竞态窗口缩小，并没有消除它。这里直接插，接住 ``IntegrityError``。
     """
+    if body.role == "doctor" and not (body.hospital or "").strip():
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                            detail="医生注册需要填写所属医院")
     user = AppUser(username=body.username,
-                   password_hash=hash_password(body.password))
+                   password_hash=hash_password(body.password),
+                   role=body.role,
+                   hospital=(body.hospital.strip() if body.role == "doctor" else None))
     db.add(user)
     try:
         db.commit()
@@ -67,7 +74,8 @@ def login(body: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
 
 @router.get("/me", response_model=UserResponse, summary="当前登录用户")
 def me(user: AppUser = Depends(get_current_user)) -> UserResponse:
-    return UserResponse(id=user.id, username=user.username,
+    return UserResponse(id=user.id, username=user.username, role=user.role or "user",
+                        hospital=user.hospital,
                         population_tags=list(user.population_tags or []),
                         allergy_history=list(user.allergy_history or []),
                         created_at=user.created_at)

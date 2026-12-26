@@ -39,6 +39,8 @@ class AppUser(Base):
     #: bcrypt 哈希**本身**就是 60 字符的字符串（``$2b$12$…``）。
     #: 留 255 是为了将来换算法（argon2 更长）时不用改表。
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, server_default="user")
+    hospital: Mapped[str | None] = mapped_column(String(160), nullable=True)
     #: 孕妇 / 哺乳期 / 儿童 / 老年 / 肝功能不全 / 肾功能不全 …
     population_tags: Mapped[list[str]] = mapped_column(
         ARRAY(Text), nullable=False, server_default="{}")
@@ -147,4 +149,43 @@ class MedicineBox(Base):
     __table_args__ = (
         # 同一个药不能加两次——**靠唯一约束判，不靠"先查再插"**（与 L7 注册同一理由）
         UniqueConstraint("user_id", "drug_id", name="uq_medicine_box_user_drug"),
+    )
+
+
+class Consultation(Base):
+    __tablename__ = "consultation"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False)
+    doctor_id: Mapped[int | None] = mapped_column(
+        BigInteger, ForeignKey("app_user.id", ondelete="SET NULL"), nullable=True)
+    subject: Mapped[str] = mapped_column(String(120), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="open")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_consultation_status_updated", "status", "updated_at"),
+        Index("ix_consultation_user_updated", "user_id", "updated_at"),
+        Index("ix_consultation_doctor_updated", "doctor_id", "updated_at"),
+    )
+
+
+class ConsultationMessage(Base):
+    __tablename__ = "consultation_message"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    consultation_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("consultation.id", ondelete="CASCADE"), nullable=False)
+    sender_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_consultation_message_order", "consultation_id", "id"),
     )
