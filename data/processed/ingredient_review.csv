@@ -1,0 +1,10 @@
+drug,ingredient,english,ddinter_id,status,source
+阿司匹林肠溶片,乙酰水杨酸,Acetylsalicylic acid,DDInter20,verified,https://dailymed.nlm.nih.gov/dailymed/getFile.cfm?setid=7a91b1df-8d6d-4205-9822-bc4d800555f7&type=pdf
+阿司匹林片,乙酰水杨酸,Acetylsalicylic acid,DDInter20,verified,https://pubchem.ncbi.nlm.nih.gov/compound/2244
+乙酰水杨酸,乙酰水杨酸,Acetylsalicylic acid,DDInter20,verified,drug_name_mapping.csv:Acetylsalicylic acid
+硫酸氢氯吡格雷片,氯吡格雷,Clopidogrel,DDInter413,verified,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=03bec9ad-cd22-44d3-9b82-2796157de1d1
+氯吡格雷,氯吡格雷,Clopidogrel,DDInter413,verified,drug_name_mapping.csv:Clopidogrel
+华法林钠片,华法林,Warfarin,DDInter1951,verified,https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=4f276251-49b7-438f-9c47-f1cdfc47e519
+奥美拉唑肠溶胶囊,奥美拉唑,Omeprazole,DDInter1340,verified,https://dailymed.nlm.nih.gov/dailymed/lookup.cfm?setid=288bdd5e-a0ac-4c5c-abe0-93183a28dcdd#4
+奥美拉唑肠溶片,奥美拉唑,Omeprazole,DDInter1340,verified,drug_name_mapping.csv:Omeprazole
+复方乙酰水杨酸片,,,,pending,
