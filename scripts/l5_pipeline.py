@@ -144,7 +144,8 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
              history: list[tuple[str, str]] | None = None,
              names=None, prefixes=None, aliases=None, pinyin=None, max_len=2, fewshot=None,
              intent_method: str = "llm", do_rewrite: bool = True,
-             answer_method: str = "template", trace: bool = False) -> dict:
+             answer_method: str = "template", trace: bool = False,
+             load_state=None) -> dict:
     """跑完一轮，返回**每一步的中间结果**（归因要用）。"""
     gold_nodes = gold_nodes or []
     out: dict = {"question": question, "rewritten": question, "step": "ok"}
@@ -153,8 +154,22 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
         if trace:
             log(m)
 
+    def refuse_out_of_scope() -> dict:
+        out["intent"] = "其他"
+        out["step"] = "领域拒答"
+        out["answer"] = (
+            "这条提问不属于本系统的用药问答范围，或包含其他任务。请单独提出用药问题，"
+            "例如“这两种药能一起吃吗？”并附上完整药名。\n\n"
+            "本系统仅供参考，不能替代医生诊断。")
+        out["faithful"] = None
+        return out
+
     # ── ⓪ 查询改写 ──────────────────────────────────────────────
     if do_rewrite and history:
+        previous = next((text for role, text in reversed(history) if role == 'user'), '')
+        if intent_method == "llm" and llm_intent(
+                client, st.llm_model, question, previous_question=previous) == "其他":
+            return refuse_out_of_scope()
         resp = client.chat.completions.create(
             model=st.llm_model, temperature=0, max_tokens=200,
             messages=[{"role": "user",
@@ -172,13 +187,12 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
         out["intent"] = "其他"
 
     if out["intent"] == "其他":
-        out["step"] = "领域拒答"
-        out["answer"] = (
-            "我目前只回答药品信息、药物相互作用、适应症、疾病用药和用药禁忌相关问题。"
-            "请换成医药或用药安全方面的问题再试。"
-            f"{DISCLAIMER}")
-        out["faithful"] = True
-        return out
+        return refuse_out_of_scope()
+
+    if load_state is not None:
+        state = load_state(session)
+        names, prefixes, aliases = state['names'], state['prefixes'], state['aliases']
+        pinyin, max_len, fewshot = state['pinyin'], state['max_len'], state['fewshot']
 
     # ── ② 实体链接 ──────────────────────────────────────────────
     allowed = INTENT_LABELS.get(out["intent"], ("Drug", "Disease", "Population"))

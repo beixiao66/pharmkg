@@ -51,7 +51,8 @@ const convs = ref([])
 //:    **截断在前端做，后端仍保留 10 的防守上限**（接口不该假设调用方守规矩）。
 const HISTORY_TURNS = 6
 const history = computed(() =>
-  turns.value.filter((t) => t.answer)
+  turns.value.filter((turn) => turn.answer && (turn.meta?.step === 'ok'
+    || (turn.meta?.restored && turn.meta.evidence)))
     .slice(-HISTORY_TURNS)
     .map((t) => ({ question: t.question, answer: t.answer })))
 
@@ -358,7 +359,12 @@ const faithfulText = computed(() => {
           <span class="ask__eviRound">{{ evi ? `第 ${evi.i + 1} 轮` : '尚无' }}</span>
         </div>
 
-        <template v-if="evi && evi.t.meta">
+        <p v-if="evi?.t.meta?.step === '领域拒答'" class="ask__eviEmpty" data-test="scope-refusal">
+          本轮未执行图谱查询，没有用药结论或证据。请单独提出用药问题。
+        </p>
+        <p v-else-if="evi?.t.meta?.restored && !evi.t.meta.cypher && !evi.t.meta.evidence"
+           class="ask__eviEmpty">这轮历史对话没有保存查询语句或图谱证据，请查看左侧答复。</p>
+        <template v-else-if="evi && evi.t.meta">
           <EvidenceGraph v-if="evi.t.meta.evidence" :graph="asGraph(evi.t.meta.evidence)" />
           <p v-else class="ph-muted">这一轮没有可画的证据子图（可能是拒答或需要澄清）。</p>
 

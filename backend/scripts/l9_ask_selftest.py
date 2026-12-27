@@ -121,7 +121,7 @@ def main() -> int:
         check("等级用中文「高风险」而不是英文码",
               "高风险" in ans and "「高风险」" in ans, ans[:40])
         check("**正面回应「能不能」**（给出行动建议）",
-              "通常建议避免同时使用" in ans, "未找到行动建议")
+              "通常建议避免同时使用" in ans)
         check("**限定措辞**：明确不是个体化医嘱 + 让去问医生",
               "不是针对你个人情况" in ans and "咨询医生" in ans)
         check("出处里保留原始等级 Major（可追溯到 DDInter）",
@@ -156,10 +156,30 @@ def main() -> int:
         print("\n── 图谱管不着的问题 ──")
         r = client.post("/ask", headers=h, json={"question": "今天天气怎么样？"})
         a3 = r.json() if r.status_code == 200 else {}
-        check("无实体时明确拒答（不编）",
-              a3.get("step") in ("无实体", "澄清"),
+        check("非医药问题走领域拒答（不进入实体识别）",
+              a3.get("step") == "领域拒答" and a3.get("intent") == "其他",
               f"step={a3.get('step')}  {(a3.get('answer') or '')[:40]}")
         check("拒答也带免责声明", "仅供参考" in (a3.get("answer") or ""))
+        check("领域拒答没有执行查询或生成证据",
+              not a3.get("cypher") and not a3.get("evidence") and a3.get("faithful") is None
+              and not a3.get("entities") and a3.get("row_count") == 0)
+
+        print("\n── 领域边界：混合任务 / 话题切换 ──")
+        mixed = client.post("/ask", headers=h, json={
+            "question": "布洛芬是什么药？顺便推荐一部电影。"}).json()
+        check("药品信息混合娱乐任务整轮拒答，不回答其中一半",
+              mixed.get("step") == "领域拒答" and mixed.get("intent") == "其他"
+              and "推荐" not in (mixed.get("answer") or "")
+              and not mixed.get("cypher"))
+        switched = client.post("/ask", headers=h, json={
+            "question": "给我讲个笑话吧。",
+            "history": [{"question": "卡维地洛和依度沙班能一起吃吗？",
+                         "answer": "通常建议避免同时使用。"}],
+        }).json()
+        check("多轮对话中途切换非医药话题，新问题直接拒答且不被旧药名污染",
+              switched.get("step") == "领域拒答"
+              and switched.get("rewritten") == "给我讲个笑话吧。"
+              and not switched.get("cypher") and not switched.get("evidence"))
 
         # ── 参数校验 ──
         print("\n── 参数校验 ──")
@@ -247,12 +267,20 @@ def main() -> int:
         check("中英混问真能查到相互作用（不是空结果）",
               (d.get("row_count") or 0) >= 1, str(d.get("row_count")))
 
-        # ── 回归：拒答文案不得把"没认出实体"说成"不在查询范围内" ──
-        r = client.post("/ask", json={"question": "今天天气怎么样？"}, headers=h)
-        ans = (r.json() if r.status_code == 200 else {}).get("answer") or ""
-        check("无实体时的说明是「没认出实体」而不是「不在查询范围」",
-              "没有认出图谱" in ans and "不在本系统的查询范围内" not in ans,
-              ans[:60])
+        drug = client.post("/ask", json={"question": "林丹的英文名是什么？"}, headers=h).json()
+        check("同名药物的英文名由图谱给出", drug.get('step') == 'ok'
+              and 'Lindane' in drug.get('answer', '') and bool(drug.get('evidence')))
+        person = client.post("/ask", json={"question": "羽毛球运动员林丹拿过几次奥运冠军？"},
+                             headers=h).json()
+        check("明确询问同名运动员时拒答，不查询药物",
+              person.get("step") == "领域拒答" and not person.get("cypher"))
+        r = client.post("/ask", json={"question": "不存在药能治什么病？"}, headers=h)
+        missing = r.json() if r.status_code == 200 else {}
+        ans = missing.get("answer") or ""
+        check("在范围内但没认出实体：保留「没有认出图谱」说明，不冒充域外拒答",
+              missing.get("step") == "无实体" and "没有认出图谱" in ans
+              and "不代表没有相关信息" in ans and "不属于本系统的用药问答范围" not in ans,
+              f"step={missing.get('step')} {(ans or '')[:60]}")
 
         # ── 回归：多轮历史的长度契约 ──
         # 曾经的真实 bug：前端把**全部**轮次当 history 发出去，

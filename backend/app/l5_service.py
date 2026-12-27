@@ -162,13 +162,10 @@ def ask(question: str, history: list[tuple[str, str]] | None = None,
                                  auth=(st.neo4j_user, st.neo4j_password))
     try:
         with driver.session() as session:
-            state = _ensure_state(session)
             out = run_turn(
                 session, _llm_client(st), st, question,
                 history=_to_transcript(history),
-                names=state["names"], prefixes=state["prefixes"],
-            aliases=state["aliases"], pinyin=state["pinyin"],
-                max_len=state["max_len"], fewshot=state["fewshot"],
+                load_state=_ensure_state,
                 do_rewrite=do_rewrite, trace=trace,
             )
     finally:
