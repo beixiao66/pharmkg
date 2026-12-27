@@ -64,7 +64,8 @@ from l5_entity_linking import INTENT_LABELS, build_index, resolve, scan
 from pinyin_match import pinyin_key
 from l5_intent import llm_intent, rule_intent
 from l5_rewrite import rewrite_prompt
-from l5_drug_context import COMBINE, PAIR, SINGLE, last_exchange, mentions, resolve_pair
+from l5_drug_context import (COMBINE, PAIR, SINGLE, explicit_pair_question, last_exchange,
+                             mentions, resolve_pair)
 from l5_text2cypher import MAX_ROWS, MAX_TOKENS, norm_row
 
 sys.path.insert(0, str(REPO_ROOT / "backend"))
@@ -199,16 +200,23 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
 
     recent = last_exchange(history or []) if do_rewrite else []
     previous = recent[0][1] if recent else ''
-    out['intent'] = (llm_intent(client, st.llm_model, question, previous_question=previous)
-                     if intent_method == 'llm' else rule_intent(question))
-    if out['intent'] == '其他':
-        return refuse_out_of_scope()
-    interaction = out['intent'] == '相互作用' or bool(COMBINE.search(question))
+    direct_pair = None
     if load_state is not None:
         state = load_state(session)
         names, prefixes, aliases = state['names'], state['prefixes'], state['aliases']
         drug_names = state['drug_names']
         pinyin, max_len, fewshot = state['pinyin'], state['max_len'], state['fewshot']
+        if intent_method == 'llm' and drug_names is not None:
+            direct_pair = explicit_pair_question(
+                question, names, prefixes, aliases, max_len, drug_names)
+    if direct_pair is not None:
+        out['intent'] = '相互作用'
+    else:
+        out['intent'] = (llm_intent(client, st.llm_model, question, previous_question=previous)
+                         if intent_method == 'llm' else rule_intent(question))
+    if out['intent'] == '其他':
+        return refuse_out_of_scope()
+    interaction = out['intent'] == '相互作用' or bool(COMBINE.search(question))
     if drug_names is not None:
         pending = clarify_names(question, '相互作用' if interaction else out['intent'])
         if pending:

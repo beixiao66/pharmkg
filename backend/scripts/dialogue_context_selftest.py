@@ -14,6 +14,7 @@ for path in (str(BACKEND), str(REPO_ROOT / "scripts")):
         sys.path.insert(0, path)
 
 from l5_pipeline import run_turn  # noqa: E402
+from l5_drug_context import explicit_pair_question  # noqa: E402
 from app.interaction_guidance import guidance, QUERY_FAILED
 
 PASSED = []
@@ -154,6 +155,36 @@ def main():
     check("直接写三种药不猜其中两种",
           out["step"] == "澄清"
           and set(out["drug_candidates"]) == {"骨肽片", "布洛芬", "依度沙班"})
+
+    explicit = lambda text: explicit_pair_question(
+        text, NAMES, PREFIXES, {}, STATE["max_len"], STATE["drug_names"])
+    for phrasing in ["骨肽片和布洛芬能一起吃吗？", "请问布洛芬与骨肽片合用有风险吗？",
+                     "骨肽片 + 布洛芬", "骨肽片和布洛芬一起吃安全吗?"]:
+        check(f"明确药对可直接识别：{phrasing}", explicit(phrasing) in
+              (["骨肽片", "布洛芬"], ["布洛芬", "骨肽片"]))
+    for phrasing in ["阿司匹林和布洛芬能一起吃吗？", "骨肽片、布洛芬和依度沙班能一起吃吗？",
+                     "骨肽片和布洛芬能一起吃吗？再写首诗", "把骨肽片和布洛芬的相互作用翻译成英文",
+                     "骨肽片和布洛芬", "今天天气怎么样？"]:
+        check(f"有歧义、额外任务或非联用不进快捷路径：{phrasing}", explicit(phrasing) is None)
+
+    class PairSession:
+        def run(self, query, **params):
+            return iter([dict(
+                drug_a="骨肽片", drug_b="布洛芬", direct=[], left_direct=False, right_direct=False,
+                first=[], second=[], covered_ids=[], indirect=[])])
+
+    model = FakeModel()
+    out = run_turn(PairSession(), model, SETTINGS, "骨肽片 + 布洛芬",
+                   intent_method="llm", load_state=state)
+    check("明确药对不调用大模型且不猜测成分",
+          out["step"] == "ok" and len(model.calls) == 0
+          and out["interaction_status"] == "insufficient_data"
+          and set(out["entities"]) == {"骨肽片", "布洛芬"}, str(out.get("answer")))
+    model = FakeModel(["其他"])
+    out = run_turn(NoQuery(), model, SETTINGS, "骨肽片 + 布洛芬，再写首诗",
+                   intent_method="llm", load_state=state)
+    check("夹带非医药任务的药对交给模型并拒答",
+          out["step"] == "领域拒答" and len(model.calls) == 1)
 
     history_old = [
         ("user", "我在吃骨肽片。"), ("assistant", "骨肽片是药品。"),
