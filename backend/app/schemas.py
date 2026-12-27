@@ -220,6 +220,7 @@ class MedicineBoxItem(OrmResponse):
 
 
 class RiskPair(BaseModel):
+    missing_drugs: list[str]
     interaction_status: str
     drug_a: str
     drug_b: str
@@ -326,6 +327,7 @@ class AskResponse(BaseModel):
     question: str
     rewritten: str              # 多轮改写后的问题（单轮时与 question 相同）
     interaction_status: str | None = None
+    missing_drugs: list[str] = Field(default_factory=list)
     intent: str | None
     entities: list[str]
     drug_candidates: list[str] = Field(default_factory=list)
@@ -367,6 +369,7 @@ class InteractionLookup(BaseModel):
     drug_a: str
     drug_b: str
     found: bool
+    missing_drugs: list[str]
     interaction_status: str
     level: str | None
     level_label: str

@@ -523,7 +523,7 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 | `backend/scripts/l6_selftest.py` | 药箱与风险：加删药、两两分级、人群禁忌、覆盖率口径 |
 | `backend/scripts/query_selftest.py` | 查询三接口：药名前缀、疾病查药、两药相互作用 |
 | `backend/scripts/graph_selftest.py` | 图谱浏览：实体检索、邻域子图、最短路径（含超时分支） |
-| `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、药名候选确认、联用数据不足、证据与候选恢复（59 项） |
+| `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、药名候选确认、单药或双药缺数据（`missing_drugs`）、证据与候选恢复 |
 | `backend/scripts/dialogue_context_selftest.py` | 简称分组、上下文边界、联用风险提示与证据异常（20 项，离线） |
 | `backend/scripts/consultation_selftest.py` | 医生问诊：参与者隔离、并发接诊、未读游标、实时事件与鉴权（54 项） |
 | `backend/scripts/medication_selftest.py` | 个人服药记录：本人药箱校验、时间与长度校验、区间分页、跨用户隔离、历史快照（33 项） |

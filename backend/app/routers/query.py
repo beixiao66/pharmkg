@@ -129,11 +129,13 @@ def interaction(drug_a: str = Query(min_length=1, max_length=64),
                 "MATCH (a:Drug {name: $a})-[r:INTERACTS_WITH]-(b:Drug {name: $b}) "
                 "RETURN r.level AS lv, r.source AS src LIMIT 1",
                 a=drug_a, b=drug_b).single()
-            covered = row is not None or len(covered_names(s, [drug_a, drug_b])) == 2
+            pair = [drug_a, drug_b]
+            covered = pair if row else covered_names(s, pair)
         return InteractionLookup(
             drug_a=drug_a, drug_b=drug_b, found=row is not None,
             source=row['src'] if row else None,
-            **guidance(row is not None, row['lv'] if row else None, covered=covered),
+            **guidance(row is not None, row['lv'] if row else None,
+                       missing=[name for name in pair if name not in covered]),
             disclaimer=DISCLAIMER, attribution=DDINTER_ATTRIBUTION,
             coverage_note='仅查询本系统收录的 DDInter 记录，数据不包含相互作用机制或个体化用药方案。')
     finally:

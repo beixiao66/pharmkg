@@ -21,7 +21,7 @@ def covered_names(session, names):
     return {row['name'] for row in rows}
 
 
-def guidance(found, level=None, *, covered=False):
+def guidance(found, level=None, *, missing=()):
     if found:
         level = level if level in LEVEL_INFO else 'Unknown'
         label, hint = LEVEL_INFO[level]
@@ -29,9 +29,10 @@ def guidance(found, level=None, *, covered=False):
         note = ''
     else:
         level = None
-        result = 'no_record' if covered else 'insufficient_data'
-        label = '暂无组合记录' if covered else '数据不足'
-        note = ('当前数据库中未查到这两种药物之间的相互作用记录。' if covered else
-                '至少一种药物缺少相互作用数据，暂无法评估这两种药物的联用风险。')
+        result = 'insufficient_data' if missing else 'no_record'
+        label = '数据不足' if missing else '暂无组合记录'
+        note = (f"本系统缺少{'、'.join(missing)}的相互作用数据，暂无法评估这两种药物的联用风险。"
+                if missing else '两种药物各有相互作用数据，但未查到这一组合的记录。')
         hint = '这不代表可以同服。联用前请核对药品说明书，并咨询医生或药师。'
-    return dict(interaction_status=result, level=level, level_label=label, note=note, risk_hint=hint)
+    return dict(interaction_status=result, level=level, level_label=label, note=note,
+                missing_drugs=[] if found else list(missing), risk_hint=hint)

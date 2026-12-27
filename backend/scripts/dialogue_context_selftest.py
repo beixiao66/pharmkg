@@ -71,8 +71,8 @@ def main():
               for level in ('Unknown', '', None)))
     check('轻微分级不作无需处理的承诺', '无需' not in guidance(True, 'Minor')['risk_hint'])
     check('有覆盖但无组合记录仍提示不能确认同服',
-          guidance(False, covered=True)['interaction_status'] == 'no_record'
-          and '不代表可以同服' in guidance(False, covered=True)['risk_hint'])
+          guidance(False)['interaction_status'] == 'no_record'
+          and '不代表可以同服' in guidance(False)['risk_hint'])
 
     class BrokenEvidence:
         def run(self, query, **params):

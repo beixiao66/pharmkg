@@ -193,8 +193,9 @@ def evidence_cypher(intent: str, entities: list[str], session) -> tuple[str, dic
                 "cypher": cy, "rows": rows}
     if intent == '相互作用' and e1:
         level = evidence['edges'][0]['props'].get('level') if edges else None
-        covered = not edges and len(covered_names(session, entities)) == 2
-        evidence['interaction'] = guidance(bool(edges), level, covered=covered)
+        covered = entities if edges else covered_names(session, entities)
+        evidence['interaction'] = guidance(bool(edges), level,
+                                           missing=[name for name in entities if name not in covered])
     return cy, evidence
 
 

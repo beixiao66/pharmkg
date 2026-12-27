@@ -389,7 +389,7 @@ def check_risk(user: AppUser = Depends(get_current_user),
                             drug_a=name_of[a], drug_b=name_of[b],
                             source=(hit or {}).get("source"),
                             **guidance(hit is not None, (hit or {}).get('level'),
-                                       covered=name_of[a] in covered and name_of[b] in covered)))
+                                       missing=[name_of[key] for key in (a, b) if name_of[key] not in covered])))
                 pairs.sort(key=lambda p: (LEVEL_ORDER[p.level], p.drug_a))
 
                 # ── 人群禁忌 ──

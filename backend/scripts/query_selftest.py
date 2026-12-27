@@ -130,7 +130,8 @@ def main() -> int:
         i2 = r.json() if r.status_code == 200 else {}
         check("200 且 found=False", r.status_code == 200 and i2.get("found") is False)
         check("单药无覆盖时显示数据不足",
-              i2.get('interaction_status') == 'insufficient_data' and i2.get('level_label') == '数据不足', str(i2))
+              i2.get('interaction_status') == 'insufficient_data' and i2.get('level_label') == '数据不足'
+              and i2['missing_drugs'] == ['骨肽片'] and '骨肽片' in i2['note'], str(i2))
         check("必须提示不能据此判断可以同服",
               "不代表可以同服" in (i2.get("risk_hint") or ""),
               (i2.get("risk_hint") or "")[:40])

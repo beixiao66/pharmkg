@@ -172,9 +172,15 @@ def main() -> int:
               and "尚未查询" in (ambiguous.get("answer") or ""))
 
         print("\n── 药名简称歧义：分组候选与确认 ──")
+        mixed = client.post('/ask', headers=h, json={'question': '卡维地洛片和骨肽片能一起吃吗？'}).json()
+        check('单药无覆盖：只点名缺数据的药物',
+              mixed.get('interaction_status') == 'insufficient_data'
+              and mixed['missing_drugs'] == ['骨肽片'] and '缺少骨肽片的相互作用数据' in mixed['answer'],
+              mixed.get('answer', ''))
         insufficient = client.post('/ask', headers=h, json={'question': '骨肽片和去痛片能一起吃吗？'}).json()
         check('两药均无覆盖：不宣称无风险或已核验',
               insufficient.get('interaction_status') == 'insufficient_data'
+              and set(insufficient['missing_drugs']) == {'骨肽片', '去痛片'}
               and '不代表可以同服' in insufficient['answer']
               and insufficient['faithful'] is None and insufficient['evidence_consistent'] is None,
               insufficient.get('answer', ''))
