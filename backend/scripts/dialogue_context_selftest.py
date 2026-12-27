@@ -85,7 +85,7 @@ def main():
                    SETTINGS, '骨肽片和依度沙班能一起吃吗？', intent_method='rule', load_state=state)
     check('证据查询异常不伪装成空结果', out['step'] == '执行失败' and out['answer'] == QUERY_FAILED
           and out.get('faithful') is None and not out.get('interaction_status'), str(out['step']))
-    model = FakeModel(["相互作用"])
+    model = FakeModel(['相互作用'])
     out = run_turn(NoQuery(), model, SETTINGS, "氯沙坦 + 非布司他",
                    intent_method="llm", load_state=state)
     check("简称匹配多个药品时返回单选分组并保留已识别药物",
@@ -95,7 +95,7 @@ def main():
           and set(out["drug_groups"][0]["options"]) == {"氯沙坦钾片", "氯沙坦钾氢氯噻嗪片"}
           and out["rewritten"] == "氯沙坦 + 非布司他"
           and not out.get("cypher") and len(model.calls) == 1, str(out.get("drug_groups")))
-    out = run_turn(NoQuery(), FakeModel(["相互作用"]), SETTINGS, "缬沙坦 + 氯沙坦",
+    out = run_turn(NoQuery(), FakeModel(['相互作用']), SETTINGS, "缬沙坦 + 氯沙坦",
                    intent_method="llm", load_state=state)
     check("两个简称都有歧义时分组给出全部候选",
           out["step"] == "澄清" and len(out["drug_groups"]) == 2
@@ -156,16 +156,16 @@ def main():
           out["step"] == "澄清"
           and set(out["drug_candidates"]) == {"骨肽片", "布洛芬", "依度沙班"})
 
-    explicit = lambda text: explicit_pair_question(
-        text, NAMES, PREFIXES, {}, STATE["max_len"], STATE["drug_names"])
+    def explicit(text):
+        return explicit_pair_question(text, STATE['drug_names'])
     for phrasing in ["骨肽片和布洛芬能一起吃吗？", "请问布洛芬与骨肽片合用有风险吗？",
                      "骨肽片 + 布洛芬", "骨肽片和布洛芬一起吃安全吗?"]:
-        check(f"明确药对可直接识别：{phrasing}", explicit(phrasing) in
-              (["骨肽片", "布洛芬"], ["布洛芬", "骨肽片"]))
+        check(f"明确药对可直接识别：{phrasing}", explicit(phrasing))
     for phrasing in ["阿司匹林和布洛芬能一起吃吗？", "骨肽片、布洛芬和依度沙班能一起吃吗？",
+                     "骨肽片+布洛芬再写首诗", "骨肽片+骨肽片",
                      "骨肽片和布洛芬能一起吃吗？再写首诗", "把骨肽片和布洛芬的相互作用翻译成英文",
                      "骨肽片和布洛芬", "今天天气怎么样？"]:
-        check(f"有歧义、额外任务或非联用不进快捷路径：{phrasing}", explicit(phrasing) is None)
+        check(f"有歧义、额外任务或非联用不进快捷路径：{phrasing}", not explicit(phrasing))
 
     class PairSession:
         def run(self, query, **params):
@@ -174,12 +174,16 @@ def main():
                 first=[], second=[], covered_ids=[], indirect=[])])
 
     model = FakeModel()
+    metrics = {}
     out = run_turn(PairSession(), model, SETTINGS, "骨肽片 + 布洛芬",
-                   intent_method="llm", load_state=state)
-    check("明确药对不调用大模型且不猜测成分",
+                   intent_method="llm", load_state=state, metrics=metrics)
+    check("明确药对不调用大模型且不猜测成分，记录阶段耗时",
           out["step"] == "ok" and len(model.calls) == 0
           and out["interaction_status"] == "insufficient_data"
-          and set(out["entities"]) == {"骨肽片", "布洛芬"}, str(out.get("answer")))
+          and set(out["entities"]) == {"骨肽片", "布洛芬"}
+          and metrics["llm_calls"] == 0 and metrics["intent_mode"] == "explicit_pair"
+          and all(f"{stage}_ms" in metrics for stage in ("state", "query", "answer")),
+          str(out.get("answer")))
     model = FakeModel(["其他"])
     out = run_turn(NoQuery(), model, SETTINGS, "骨肽片 + 布洛芬，再写首诗",
                    intent_method="llm", load_state=state)

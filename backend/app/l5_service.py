@@ -146,7 +146,8 @@ def _to_transcript(history) -> list[tuple[str, str]] | None:
 
 
 def ask(question: str, history: list[tuple[str, str]] | None = None,
-        *, do_rewrite: bool = True, trace: bool = False) -> dict:
+        *, do_rewrite: bool = True, trace: bool = False,
+        metrics: dict | None = None) -> dict:
     """跑一轮问答，返回**接口契约**（不含评测归因字段）。
 
     `history` 是 `[(用户问题, 系统回答), ...]`（按时间正序，与数据库里的形状一致）；
@@ -167,7 +168,7 @@ def ask(question: str, history: list[tuple[str, str]] | None = None,
                 session, _llm_client(st), st, question,
                 history=_to_transcript(history),
                 load_state=_ensure_state,
-                do_rewrite=do_rewrite, trace=trace,
+                do_rewrite=do_rewrite, trace=trace, metrics=metrics,
             )
     finally:
         driver.close()

@@ -131,7 +131,7 @@ def _known_drug_names() -> frozenset[str]:
 
 
 def classify_intent(client, model: str, text: str, temperature: float = 0, *,
-                    previous_question: str = "") -> str | None:
+                    previous_question: str = "", metrics=None) -> str | None:
     """纯药名查英文名可由词表判意图；具体答案仍须查图。其他问题由模型分类。"""
     lookup = re.fullmatch(r'([\u4e00-\u9fff]{2,32})的英文名(?:是什么)?[？?]?', text.strip())
     if lookup and lookup[1] in _known_drug_names():
@@ -141,6 +141,8 @@ def classify_intent(client, model: str, text: str, temperature: float = 0, *,
         policy += ("输入为 JSON。只分类当前问题。仅在指代或省略时参考上一问，"
                    "例如药品问题后的‘那孕妇呢？’属于禁忌。新任务不沿用旧话题。")
         text = json.dumps({"上一问": previous_question[:200], "当前问题": text}, ensure_ascii=False)
+    if metrics is not None:
+        metrics['llm_calls'] += 1
     resp = client.chat.completions.create(
         model=model, temperature=temperature, max_tokens=20,
         messages=[{"role": "system", "content": policy},
@@ -157,9 +159,9 @@ def parse_intent(raw: str | None) -> str | None:
 
 
 def llm_intent(client, model: str, text: str, temperature: float = 0, *,
-               previous_question: str = "") -> str:
+               previous_question: str = "", metrics=None) -> str:
     return classify_intent(client, model, text, temperature,
-                           previous_question=previous_question) or "其他"
+                           previous_question=previous_question, metrics=metrics) or "其他"
 
 
 def main(argv: list[str] | None = None) -> int:

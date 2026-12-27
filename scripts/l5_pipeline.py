@@ -55,6 +55,7 @@ import json
 import sys
 import time
 from collections import Counter
+from contextlib import contextmanager
 
 from insert_io import read_csv_rows
 from opencmkg_io import REPO_ROOT
@@ -147,10 +148,26 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
              names=None, prefixes=None, aliases=None, pinyin=None, max_len=2, fewshot=None,
              intent_method: str = "llm", do_rewrite: bool = True,
              answer_method: str = "template", trace: bool = False,
-             load_state=None, drug_names=None) -> dict:
+             load_state=None, drug_names=None, metrics: dict | None = None) -> dict:
     """跑完一轮，返回**每一步的中间结果**（归因要用）。"""
     gold_nodes = gold_nodes or []
     out: dict = {"question": question, "rewritten": question, "step": "ok"}
+    timings = {} if metrics is None else metrics
+    timings.clear()
+    timings["llm_calls"] = 0
+
+    @contextmanager
+    def measure(stage, *, model_call=False):
+        started = time.perf_counter()
+        if model_call:
+            timings['llm_calls'] += 1
+        try:
+            yield
+        except Exception as error:
+            timings.update(failed_stage=stage, error=type(error).__name__)
+            raise
+        finally:
+            timings[f'{stage}_ms'] = round((time.perf_counter() - started) * 1000, 2)
 
     def say(m: str) -> None:
         if trace:
@@ -200,35 +217,44 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
 
     recent = last_exchange(history or []) if do_rewrite else []
     previous = recent[0][1] if recent else ''
-    direct_pair = None
-    if load_state is not None:
-        state = load_state(session)
-        names, prefixes, aliases = state['names'], state['prefixes'], state['aliases']
-        drug_names = state['drug_names']
-        pinyin, max_len, fewshot = state['pinyin'], state['max_len'], state['fewshot']
-        if intent_method == 'llm' and drug_names is not None:
-            direct_pair = explicit_pair_question(
-                question, names, prefixes, aliases, max_len, drug_names)
-    if direct_pair is not None:
+    state = None
+    direct_pair = False
+    if intent_method == 'llm' and load_state and explicit_pair_question(question):
+        with measure('state'):
+            state = load_state(session)
+        direct_pair = explicit_pair_question(question, state['drug_names'])
+    if direct_pair:
         out['intent'] = '相互作用'
+        timings["intent_mode"] = "explicit_pair"
     else:
-        out['intent'] = (llm_intent(client, st.llm_model, question, previous_question=previous)
-                         if intent_method == 'llm' else rule_intent(question))
+        timings["intent_mode"] = intent_method
+        with measure('intent'):
+            out['intent'] = (llm_intent(client, st.llm_model, question,
+                                        previous_question=previous, metrics=timings)
+                             if intent_method == 'llm' else rule_intent(question))
     if out['intent'] == '其他':
         return refuse_out_of_scope()
     interaction = out['intent'] == '相互作用' or bool(COMBINE.search(question))
+    if load_state is not None:
+        if state is None:
+            with measure('state'):
+                state = load_state(session)
+        names, prefixes, aliases = state['names'], state['prefixes'], state['aliases']
+        drug_names = state['drug_names']
+        pinyin, max_len, fewshot = state['pinyin'], state['max_len'], state['fewshot']
     if drug_names is not None:
         pending = clarify_names(question, '相互作用' if interaction else out['intent'])
         if pending:
             return pending
     if recent and not interaction and not PAIR.search(question):
-        resp = client.chat.completions.create(
-            model=st.llm_model, temperature=0, max_tokens=200,
-            messages=[{"role": "user",
-                       "content": rewrite_prompt(recent, question)}])
-        out["rewritten"] = (resp.choices[0].message.content or "").strip()
+        with measure('rewrite', model_call=True):
+            resp = client.chat.completions.create(
+                model=st.llm_model, temperature=0, max_tokens=200,
+                messages=[{"role": "user", "content": rewrite_prompt(recent, question)}])
+            out["rewritten"] = (resp.choices[0].message.content or "").strip()
         if intent_method == 'llm':
-            out['intent'] = llm_intent(client, st.llm_model, out['rewritten'])
+            with measure('reclassify'):
+                out['intent'] = llm_intent(client, st.llm_model, out['rewritten'], metrics=timings)
         else:
             out['intent'] = rule_intent(out['rewritten'])
     say(f"      ① 意图 → {out['intent']}")
@@ -328,9 +354,10 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     # ── ③ Text2Cypher ───────────────────────────────────────────
     is_pair = out['intent'] == '相互作用'
     if not is_pair:
-        resp = client.chat.completions.create(
-            model=st.llm_model, temperature=0, max_tokens=MAX_TOKENS,
-            messages=build_messages(out["rewritten"], out["intent"], ents, fewshot))
+        with measure('cypher', model_call=True):
+            resp = client.chat.completions.create(
+                model=st.llm_model, temperature=0, max_tokens=MAX_TOKENS,
+                messages=build_messages(out["rewritten"], out["intent"], ents, fewshot))
         cypher = extract_cypher(resp.choices[0].message.content or "")
         ok, why = validate_cypher(cypher)
         out["cypher"] = cypher
@@ -342,12 +369,13 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
 
     # ── ④ 执行 ──────────────────────────────────────────────────
     try:
-        if is_pair:
-            out['cypher'], ev = evidence_cypher(out['intent'], ents, session)
-            rows = ev['rows']
-        else:
-            rows = [norm_row(r) for r in session.run(cypher, timeout=10.0)]
-    except Exception as exc:  # noqa: BLE001
+        with measure('query'):
+            if is_pair:
+                out['cypher'], ev = evidence_cypher(out['intent'], ents, session)
+                rows = ev['rows']
+            else:
+                rows = [norm_row(record) for record in session.run(cypher, timeout=10.0)]
+    except Exception:
         out["step"] = "执行失败"
         out["answer"] = QUERY_FAILED
         return out
@@ -361,11 +389,12 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     # ── ⑤ 证据子图 + 回答 ───────────────────────────────────────
     try:
         if not is_pair:
-            _cy, ev = evidence_cypher(out["intent"], ents, session)
+            with measure('evidence'):
+                _cy, ev = evidence_cypher(out["intent"], ents, session)
     except Exception as exc:
-        log(f'证据查询失败：{type(exc).__name__}')
         ev = {'error': type(exc).__name__}
     if ev.get('error'):
+        timings.update(failed_stage='evidence', error=ev['error'])
         out.update(step='执行失败', answer=QUERY_FAILED, faithful=None, rows=[])
         return out
     out["evidence"] = ev
@@ -388,12 +417,14 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     out["evidence_consistent"] = not stray
     out["stray"] = sorted(stray)[:5]
 
-    if is_pair or answer_method == "template":
-        out["answer"] = pinyin_note + template_answer(out["intent"], ents, ev)
-    else:
-        from l5_answer import llm_answer
-        out["answer"] = pinyin_note + llm_answer(
-            out["rewritten"], out["intent"], ents, ev, st)
+    use_template = is_pair or answer_method == 'template'
+    timings['answer_mode'] = 'template' if use_template else 'llm'
+    with measure('answer', model_call=not use_template):
+        if use_template:
+            out['answer'] = pinyin_note + template_answer(out['intent'], ents, ev)
+        else:
+            from l5_answer import llm_answer
+            out['answer'] = pinyin_note + llm_answer(out['rewritten'], out['intent'], ents, ev, st)
     if ev['nodes'] or ev['edges']:
         f_ok, f_bad = faithfulness(out["answer"], ev, names)
         out["faithful"] = f_ok

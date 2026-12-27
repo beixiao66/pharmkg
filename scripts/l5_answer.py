@@ -657,7 +657,7 @@ def llm_answer(question: str, intent: str, entities: list[str], ev: dict,
     from openai import OpenAI
     client = OpenAI(api_key=settings.dashscope_api_key,
                     base_url=settings.dashscope_base_url,
-                    timeout=60.0, max_retries=3)
+                    timeout=15.0, max_retries=0)
 
     table = "\n".join(" | ".join("" if v is None else str(v) for v in row)
                       for row in ev["rows"]) or "（查询没有返回任何行）"
