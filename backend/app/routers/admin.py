@@ -22,6 +22,10 @@ class Activation(Reason):
     active: StrictBool
 
 
+class Decision(Reason):
+    status: Literal['approved', 'rejected']
+
+
 def audit(db, actor, action, target, reason):
     db.add(AdminAudit(actor_id=actor.id, action=action, target=target, reason=reason))
 
@@ -67,3 +71,33 @@ def logs(page: int = Query(1, ge=1), db: Session = Depends(get_db)):
     return paged(db, select(AdminAudit.id, AdminAudit.created_at, AdminAudit.actor_id,
                             AdminAudit.action, AdminAudit.target, AdminAudit.reason)
                  .order_by(AdminAudit.id.desc()), page)
+
+
+@router.get('/doctors')
+def doctors(page: int = Query(1, ge=1), status: Literal['pending', 'approved', 'rejected'] | None = None,
+            db: Session = Depends(get_db)):
+    statement = select(AppUser.id, AppUser.username, AppUser.hospital, AppUser.created_at,
+                       AppUser.doctor_status, AppUser.reviewed_at, AppUser.reviewed_by,
+                       AppUser.review_reason, AppUser.is_active).where(AppUser.role == 'doctor')
+    if status:
+        statement = statement.where(AppUser.doctor_status == status)
+    return paged(db, statement.order_by((AppUser.doctor_status == 'pending').desc(), AppUser.id.desc()), page)
+
+
+@router.post('/doctors/{identity}/review')
+def review_doctor(identity: int, body: Decision, db: Session = Depends(get_db),
+                  actor: AppUser = Depends(require_admin)):
+    doctor = db.get(AppUser, identity, with_for_update=True)
+    if not doctor or doctor.role != 'doctor':
+        raise HTTPException(404, '医生不存在')
+    if not doctor.is_active or doctor.doctor_status != 'pending':
+        raise HTTPException(409, '账号已停用或已审核，请刷新')
+    doctor.doctor_status = body.status
+    doctor.review_reason = body.reason
+    doctor.reviewed_at = func.now()
+    doctor.reviewed_by = actor.id
+    audit(db, actor, '通过医生申请' if body.status == 'approved' else '驳回医生申请',
+          f'医生 #{identity}', body.reason)
+    db.commit()
+    notify(identity)
+    return {'doctor_status': body.status}

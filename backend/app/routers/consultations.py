@@ -9,13 +9,19 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.consultation_events import notify, stream_updates
-from app.deps import get_current_user
+from app.deps import get_current_user as authenticated_user
 from app.models import AppUser, Consultation, ConsultationMessage
 from app.schemas import (ConsultationCreate, ConsultationMessageCreate,
                          ConsultationMessageResponse, ConsultationResponse)
 
 router = APIRouter(prefix="/consultations", tags=["医生在线问诊"])
 router.add_api_websocket_route('/events', stream_updates)
+
+
+def get_current_user(user: AppUser = Depends(authenticated_user)) -> AppUser:
+    if not user.can_consult:
+        raise HTTPException(403, '当前账号没有问诊权限，医生须通过审核后接诊')
+    return user
 
 
 def _require_role(user: AppUser, role: str) -> None:

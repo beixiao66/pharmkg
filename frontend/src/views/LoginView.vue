@@ -165,7 +165,7 @@ async function submit() {
               <label class="auth__label" for="ph-hospital">所属医院</label>
               <el-input id="ph-hospital" v-model="hospital" size="large"
                         placeholder="填写医院名称" data-test="doctor-hospital" />
-              <p class="auth__legal">毕业设计演示账号：填写医院不代表医生身份已认证。</p>
+              <p class="auth__legal">注册后须经管理员审核方可接诊。仅供毕业设计演示，不代表执业资质认证。</p>
             </template>
           </template>
 

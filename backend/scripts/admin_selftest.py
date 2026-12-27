@@ -45,6 +45,39 @@ class AdminTest(unittest.TestCase):
         self.ids.append(response.json()['user_id'])
         return {'Authorization': 'Bearer ' + response.json()['access_token']}
 
+    def test_doctor(self):
+        doctor = self.register('doctor')
+        path = f'/admin/doctors/{self.ids[-1]}/review'
+        decision = dict(status='approved', reason='已线下核实')
+        self.assertEqual(self.client.post(path, headers=doctor, json=decision).status_code, 403)
+        self.assertEqual(self.client.get('/auth/me', headers=doctor).json()['doctor_status'], 'pending')
+        self.assert_denied(doctor)
+        self.assert_denied(self.admin)
+        self.assertEqual(self.client.post(path, headers=self.admin, json=decision).status_code, 200)
+        self.assertEqual(self.client.post(path, headers=self.admin, json=decision).status_code, 409)
+        self.assertEqual(self.client.get('/consultations', headers=doctor).status_code, 200)
+        self.client.patch(f'/admin/users/{self.ids[-1]}/activation', headers=self.admin,
+                          json=dict(active=False, reason='停用测试'))
+        self.assert_denied(doctor, 401)
+
+    def test_rejected(self):
+        doctor = self.register('doctor')
+        response = self.client.post(f'/admin/doctors/{self.ids[-1]}/review', headers=self.admin,
+                                    json=dict(status='rejected', reason='请核实医院'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get('/auth/me', headers=doctor).json()['review_reason'], '请核实医院')
+        self.assert_denied(doctor)
+
+    def assert_denied(self, headers, code=403):
+        for route in ('', '/1/messages'):
+            self.assertEqual(self.client.get('/consultations'+route, headers=headers).status_code, code)
+        for route in ('accept', 'messages', 'read?through=1', 'close'):
+            self.assertEqual(self.client.post('/consultations/1/'+route, headers=headers,
+                                              json={'content': '测试'}).status_code, code)
+        with self.client.websocket_connect('/consultations/events') as socket:
+            socket.send_text(headers['Authorization'].split()[1])
+            self.assertEqual(socket.receive()['code'], 4401)
+
     def test_accounts(self):
         self.assertEqual(self.client.post('/auth/register', json=dict(username='blocked'+self.suffix,
                          password=self.password, role='admin')).status_code, 422)

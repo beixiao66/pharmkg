@@ -69,6 +69,8 @@ watch(tab, (v) => {
 const user = ref(localStorage.getItem('smartmed:user') || '')
 const role = ref('')
 const sessionError = ref(false)
+const doctorStatus = ref('')
+const reviewReason = ref('')
 
 async function ensureUser() {
   if (!token.value) return
@@ -80,6 +82,8 @@ async function ensureUser() {
     if (data && data.username) {
       user.value = data.username
       role.value = data.role || 'user'
+      doctorStatus.value = data.doctor_status
+      reviewReason.value = data.review_reason
       try { localStorage.setItem('smartmed:user', user.value) } catch { /* 隐私模式 */ }
       try { localStorage.setItem('smartmed:role', role.value) } catch { /* 隐私模式 */ }
     }
@@ -186,6 +190,15 @@ function logout() {
             </button>
           </div>
           <AskView v-if="askMode === 'ai'" />
+          <el-result v-else-if="role === 'doctor' && doctorStatus !== 'approved'"
+                     :icon="doctorStatus === 'rejected' ? 'warning' : 'info'"
+                     :title="doctorStatus === 'rejected' ? '接诊申请未通过' : '接诊申请待审核'"
+                     :sub-title="reviewReason || '审核通过后即可查看待接诊列表。'">
+            <template #extra>
+              <p v-if="sessionError">状态更新失败，请稍后重试。</p>
+              <el-button @click="ensureUser">刷新审核状态</el-button>
+            </template>
+          </el-result>
           <ConsultationView v-else :role="role" />
         </section>
         <QueryView v-else-if="tab === 'query'" />

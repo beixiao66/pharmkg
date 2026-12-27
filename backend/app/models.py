@@ -42,6 +42,16 @@ class AppUser(Base):
     role: Mapped[str] = mapped_column(String(16), nullable=False, server_default="user")
     is_active: Mapped[bool] = mapped_column(server_default="true")
     auth_version: Mapped[int] = mapped_column(server_default="0")
+    doctor_status: Mapped[str | None] = mapped_column(String(16))
+    review_reason: Mapped[str | None] = mapped_column(String(300))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    reviewed_by: Mapped[int | None] = mapped_column(BigInteger)
+
+    @property
+    def can_consult(self) -> bool:
+        return self.is_active and (self.role == 'user' or (
+            self.role == 'doctor' and self.doctor_status == 'approved'))
+
     hospital: Mapped[str | None] = mapped_column(String(160), nullable=True)
     #: 孕妇 / 哺乳期 / 儿童 / 老年 / 肝功能不全 / 肾功能不全 …
     population_tags: Mapped[list[str]] = mapped_column(

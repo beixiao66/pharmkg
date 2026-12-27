@@ -21,7 +21,7 @@ def _identify(token: str):
         return None
     with SessionLocal() as database:
         user = database.get(AppUser, int(payload['sub']))
-        if (user and user.is_active and user.role in ('doctor', 'user')
+        if (user and user.can_consult
                 and user.auth_version == payload.get('version', 0)):
             return user.id, user.role, payload['exp']
 

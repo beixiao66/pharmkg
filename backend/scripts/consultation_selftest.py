@@ -67,6 +67,9 @@ def main() -> int:
         ho = {"Authorization": f"Bearer {other_patient.json()['access_token']}"}
         hd = {"Authorization": f"Bearer {doctor.json()['access_token']}"}
         hdo = {"Authorization": f"Bearer {other_doctor.json()['access_token']}"}
+        with SessionLocal.begin() as db:
+            for account in (doctor, other_doctor):
+                db.get(AppUser, account.json()['user_id']).doctor_status = 'approved'
         created_payload = {"subject": "发热用药咨询", "content": "医生您好，请问如何服药？"}
         check("医生不能发起患者问诊",
               client.post("/consultations", json=created_payload, headers=hd).status_code == 403)

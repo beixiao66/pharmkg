@@ -5,7 +5,9 @@ import api, { humanizeError } from '../api'
 
 defineProps({ username: String })
 defineEmits(['logout'])
-const sections = { users: '账号管理', audit: '操作审计' }
+const sections = { users: '账号管理', doctors: '医生审核', audit: '操作审计' }
+const statuses = { pending: '待审核', approved: '已通过', rejected: '已驳回' }
+const status = ref('')
 const roles = { user: '普通用户', doctor: '医生', admin: '管理员' }
 const section = ref('users')
 const keyword = ref('')
@@ -23,6 +25,7 @@ async function load(current = 1) {
   error.value = ''
   result.value = { items: [], total: 0, size: 15 }
   const params = { page: current }
+  if (section.value === 'doctors') params.status = status.value || undefined
   if (section.value === 'users') Object.assign(params, { keyword: keyword.value, role: role.value || undefined })
   try {
     const { data } = await api.get(`/admin/${section.value}`, { params })
@@ -37,7 +40,8 @@ watch(section, () => load(), { immediate: true })
 
 async function decide(title, path, body, method = 'post') {
   try {
-    const { value } = await ElMessageBox.prompt('请填写操作原因，勿录入患者隐私。', title, {
+    const hint = path.startsWith('doctors/') ? '审核意见将展示给申请人。请先线下核实身份，勿填写隐私。' : '请填写操作原因，勿录入患者隐私。'
+    const { value } = await ElMessageBox.prompt(hint, title, {
       confirmButtonText: '确认', cancelButtonText: '取消', inputType: 'textarea',
       inputValidator: text => (text?.trim().length >= 2 && text.trim().length <= 300) || '请输入 2–300 字',
     })
@@ -63,6 +67,9 @@ const dateText = value => new Date(value).toLocaleString('zh-CN', { hour12: fals
       <main v-loading="busy">
         <h1>{{ sections[section] }}</h1>
         <form @submit.prevent="load()">
+          <el-select v-if="section === 'doctors'" v-model="status" placeholder="全部审核状态" clearable @change="load()">
+            <el-option v-for="(label, key) in statuses" :key="key" :value="key" :label="label" />
+          </el-select>
           <template v-if="section === 'users'">
             <el-input v-model="keyword" placeholder="搜索用户名" clearable maxlength="64" />
             <el-select v-model="role" placeholder="全部角色" clearable @change="load()">
@@ -82,6 +89,19 @@ const dateText = value => new Date(value).toLocaleString('zh-CN', { hour12: fals
             <el-table-column label="操作" width="105" fixed="right"><template #default="{ row }">
               <span v-if="row.role === 'admin'">受保护</span>
               <el-button v-else link :type="row.is_active ? 'danger' : 'primary'" @click="decide(`${row.is_active ? '停用' : '启用'}账号：${row.username}`, `users/${row.id}/activation`, { active: !row.is_active }, 'patch')">{{ row.is_active ? '停用' : '启用' }}</el-button>
+            </template></el-table-column>
+          </template>
+          <template v-if="section === 'doctors'">
+            <el-table-column label="申请人" prop="username" min-width="120" />
+            <el-table-column label="申报医院" prop="hospital" min-width="150" />
+            <el-table-column label="接诊权限" min-width="110"><template #default="{ row }">{{ row.is_active ? statuses[row.doctor_status] : '账号已停用' }}</template></el-table-column>
+            <el-table-column label="审核意见" prop="review_reason" min-width="160" />
+            <el-table-column label="审核" fixed="right" width="135"><template #default="{ row }">
+              <template v-if="row.is_active && row.doctor_status === 'pending'">
+                <el-button link type="primary" @click="decide(`通过申请：${row.username}`, `doctors/${row.id}/review`, { status: 'approved' })">通过</el-button>
+                <el-button link type="danger" @click="decide(`驳回申请：${row.username}`, `doctors/${row.id}/review`, { status: 'rejected' })">驳回</el-button>
+              </template>
+              <span v-else-if="row.reviewed_by">管理员 #{{ row.reviewed_by }}</span>
             </template></el-table-column>
           </template>
           <template v-if="section === 'audit'">

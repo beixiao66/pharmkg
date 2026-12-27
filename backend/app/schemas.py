@@ -51,6 +51,8 @@ class TokenResponse(BaseModel):
     username: str
     role: str = "user"
     hospital: str | None = None
+    doctor_status: str | None = None
+    review_reason: str | None = None
 
 
 class UserResponse(OrmResponse):
@@ -58,6 +60,8 @@ class UserResponse(OrmResponse):
     username: str
     role: str = "user"
     hospital: str | None = None
+    doctor_status: str | None = None
+    review_reason: str | None = None
     population_tags: list[str]
     allergy_history: list[str]
     created_at: datetime

@@ -27,6 +27,7 @@ def _token_response(user: AppUser) -> TokenResponse:
         username=user.username,
         role=user.role or "user",
         hospital=user.hospital,
+        doctor_status=user.doctor_status, review_reason=user.review_reason,
     )
 
 
@@ -45,6 +46,7 @@ def register(body: RegisterRequest, db: Session = Depends(get_db)) -> TokenRespo
     user = AppUser(username=body.username,
                    password_hash=hash_password(body.password),
                    role=body.role,
+                   doctor_status='pending' if body.role == 'doctor' else None,
                    hospital=(body.hospital.strip() if body.role == "doctor" else None))
     db.add(user)
     try:
@@ -78,6 +80,7 @@ def login(body: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
 def me(user: AppUser = Depends(get_current_user)) -> UserResponse:
     return UserResponse(id=user.id, username=user.username, role=user.role or "user",
                         hospital=user.hospital,
+                        doctor_status=user.doctor_status, review_reason=user.review_reason,
                         population_tags=list(user.population_tags or []),
                         allergy_history=list(user.allergy_history or []),
                         created_at=user.created_at)
