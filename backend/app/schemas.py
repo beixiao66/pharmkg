@@ -310,6 +310,7 @@ class AskResponse(BaseModel):
     rewritten: str              # 多轮改写后的问题（单轮时与 question 相同）
     intent: str | None
     entities: list[str]
+    drug_candidates: list[str] = Field(default_factory=list)
     step: str | None            # ok/澄清/无实体/白名单未过/执行失败/超条数上限
     answer: str
     cypher: str | None          # 实际执行的 Cypher（可解释性）

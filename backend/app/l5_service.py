@@ -102,6 +102,7 @@ def _ensure_state(session) -> dict:
             "names": names,
             "prefixes": prefixes,
             "aliases": aliases,
+            "drug_names": frozenset(drug_names),
             "pinyin": PinyinIndex(drug_names),
             "max_len": max((len(x) for x in names), default=2),
             "fewshot": _load_fewshot(),
@@ -150,7 +151,7 @@ def ask(question: str, history: list[tuple[str, str]] | None = None,
 
     `history` 是 `[(用户问题, 系统回答), ...]`（按时间正序，与数据库里的形状一致）；
     内部会翻成 `rewrite_prompt` 要的角色化 transcript（见 `_to_transcript`）。
-    多轮改写靠它把指代补全（决策 #39：一律改写）。
+    联用追问按上一轮明确药名补全，歧义时先澄清。
     """
     from neo4j import GraphDatabase
 
@@ -179,6 +180,7 @@ def ask(question: str, history: list[tuple[str, str]] | None = None,
         "rewritten": out.get("rewritten", question),
         "intent": out.get("intent"),
         "entities": out.get("entities") or [],
+        "drug_candidates": out.get("drug_candidates", []),
         "step": out.get("step"),
         "answer": out.get("answer", ""),
         "cypher": out.get("cypher"),

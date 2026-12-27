@@ -152,6 +152,59 @@ def main() -> int:
         check("多轮答案是 Major 相互作用", "Major" in (a2.get("answer") or ""),
               (a2.get("answer") or "")[:60])
 
+        # ── 多轮：多药歧义必须先澄清，不得替用户挑药 ──
+        print("\n── 多轮：多药歧义与候选确认 ──")
+        ambiguous = client.post("/ask", headers=h, json={
+            "question": "这两种药能一起吃吗？",
+            "history": [{
+                "question": "类风湿关节炎可以用哪些药？",
+                "answer": "可选用骨肽片、双蚁祛湿通络胶囊、洛索洛芬钠胶囊等。",
+            }],
+        }).json()
+        check("上文多种药时返回澄清且不改写成任意两种药",
+              ambiguous.get("step") == "澄清"
+              and ambiguous.get("rewritten") == "这两种药能一起吃吗？"
+              and {"双蚁祛湿通络胶囊", "洛索洛芬钠胶囊"} <= set(ambiguous.get("drug_candidates") or [])
+              and not ambiguous.get("entities") and not ambiguous.get("cypher")
+              and not ambiguous.get("evidence"), str(ambiguous.get("drug_candidates")))
+        check("澄清答复明确表示没有擅自查询",
+              "多种药物" in (ambiguous.get("answer") or "")
+              and "尚未查询" in (ambiguous.get("answer") or ""))
+
+        selected = client.post("/ask", headers=h, json={
+            "question": "双蚁祛湿通络胶囊和洛索洛芬钠胶囊能一起吃吗？",
+            "history": [{"question": "这两种药能一起吃吗？", "answer": ambiguous.get("answer") or ""}],
+        }).json()
+        check("用户明确选择两种药后按这两个实体查询",
+              selected.get("step") != "澄清"
+              and set(selected.get("entities") or []) == {"双蚁祛湿通络胶囊", "洛索洛芬钠胶囊"}
+              and bool(selected.get("cypher")), str(selected.get("entities")))
+
+        exact_two = client.post("/ask", headers=h, json={
+            "question": "这两种药能一起吃吗？",
+            "history": [{
+                "question": "医生开了哪些药？",
+                "answer": "医生开了骨肽片和依度沙班。",
+            }],
+        }).json()
+        check("上文恰好两种药时可确定性补全并查询",
+              exact_two.get("rewritten") == "骨肽片和依度沙班能一起吃吗？"
+              and set(exact_two.get("entities") or []) == {"骨肽片", "依度沙班"},
+              str(exact_two.get("rewritten")))
+
+        only_one = client.post("/ask", headers=h, json={
+            "question": "这两种药能一起吃吗？",
+            "history": [{
+                "question": "医生开了什么药？",
+                "answer": "医生开了骨肽片。",
+            }],
+        }).json()
+        check("上文只有一种药时追问另一种而不是重复查询",
+              only_one.get("step") == "澄清"
+              and only_one.get("drug_candidates") == ["骨肽片"]
+              and "另一种药是什么" in (only_one.get("answer") or "")
+              and not only_one.get("cypher"))
+
         # ── 无实体 / 拒答 ──
         print("\n── 图谱管不着的问题 ──")
         r = client.post("/ask", headers=h, json={"question": "今天天气怎么样？"})

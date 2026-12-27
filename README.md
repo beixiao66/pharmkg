@@ -464,10 +464,14 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 
 多轮追问在改写前检查当前意图（上一问仅用于消解指代），改写后再分类。分类输出为空、含多个类别或不符合格式时，不进入图谱检索。纯粹的「完整药名的英文名是什么」查询可依据本地中英药名表判断意图，答案仍需图谱证据。前端保留拒答记录，但不把它作为下次追问的上下文。
 
+联用追问只使用**紧邻一轮**历史，并从当前句与紧邻上下文中按图谱索引提取经过 `Drug` 白名单核实的药名。只有恰好两种不同药物时才补全并查询；一种时追问另一种，多于两种或药名前缀有歧义时返回候选并暂停查询，不调用生成模型替用户挑药。前端把拒答、澄清、无实体等轮次作为上下文边界，并允许从澄清候选里选择两种药后重新查询。代词补全若引入上下文之外或不在当前句中的药名，会降级为澄清。
+
 | 演示问题 | 预期表现 |
 |---|---|
 | 卡维地洛和依度沙班能一起吃吗？ | 展示图谱中的相互作用等级和出处 |
 | 紧接着问：给我讲个笑话吧。 | 改写前拒答，不套用旧药名 |
+| 先问「类风湿关节炎可以用哪些药？」，再问「这两种药能一起吃吗？」 | 上文多种药时不擅自选两种，返回候选让用户选择；明确选定两种后再查询 |
+| 先问「医生开了骨肽片和依度沙班」，再问「这两种药能一起吃吗？」 | 紧邻上文恰好两种药时确定性补全为完整问题并查询 |
 | 布洛芬是什么药？顺便推荐一部电影。 | 整轮拒答，不生成 Cypher 或证据 |
 | 不存在药能治什么病？ | 说明未识别出实体，不编造适应症 |
 | 林丹的英文名是什么？ / 羽毛球运动员林丹拿过几次奥运冠军？ | 前者查药品英文名，后者拒答 |
@@ -478,11 +482,13 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 
 ```powershell
 .\backend\.venv\Scripts\python.exe backend\scripts\run_all_selftests.py --only scope
+.\backend\.venv\Scripts\python.exe backend\scripts\run_all_selftests.py --only dialogue
 .\backend\.venv\Scripts\python.exe scripts\eval_l5_scope.py
 .\backend\.venv\Scripts\python.exe backend\scripts\run_all_selftests.py --only ask
 ```
 
 分类明细写入 `_tmp/selftests/scope-latest.csv`，查看 `expected` 与 `actual` 不同的行即可定位误判。改动仓库根目录下的 `scripts/` 后请重启后端。
+前端上下文边界可用 `cd frontend; npm run test:context` 检查（只运行断言脚本，不执行打包）。
 
 ## 开发约定
 
@@ -502,7 +508,8 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 | `backend/scripts/l6_selftest.py` | 药箱与风险：加删药、两两分级、人群禁忌、覆盖率口径 |
 | `backend/scripts/query_selftest.py` | 查询三接口：药名前缀、疾病查药、两药相互作用 |
 | `backend/scripts/graph_selftest.py` | 图谱浏览：实体检索、邻域子图、最短路径（含超时分支） |
-| `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、澄清、多轮、证据落库 |
+| `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、澄清、多轮、多药追问与候选确认、证据落库（55 项） |
+| `backend/scripts/dialogue_context_selftest.py` | 多轮联用追问：多种药不猜、仅两种才补全、候选、上下文边界与改写防编造（13 项，离线） |
 | `backend/scripts/consultation_selftest.py` | 医生问诊：参与者隔离、并发接诊、未读游标、实时事件与鉴权（54 项） |
 | `backend/scripts/medication_selftest.py` | 个人服药记录：本人药箱校验、时间与长度校验、区间分页、跨用户隔离、历史快照（33 项） |
 | `backend/scripts/quality_selftest.py` | 质量接口与看板数据（15/15） |

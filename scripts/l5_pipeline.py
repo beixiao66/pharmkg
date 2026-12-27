@@ -64,6 +64,7 @@ from l5_entity_linking import INTENT_LABELS, build_index, resolve, scan
 from pinyin_match import pinyin_key
 from l5_intent import llm_intent, rule_intent
 from l5_rewrite import rewrite_prompt
+from l5_drug_context import COMBINE, PAIR, SINGLE, last_exchange, mentions, resolve_pair
 from l5_text2cypher import MAX_ROWS, MAX_TOKENS, norm_row
 
 sys.path.insert(0, str(REPO_ROOT / "backend"))
@@ -145,7 +146,7 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
              names=None, prefixes=None, aliases=None, pinyin=None, max_len=2, fewshot=None,
              intent_method: str = "llm", do_rewrite: bool = True,
              answer_method: str = "template", trace: bool = False,
-             load_state=None) -> dict:
+             load_state=None, drug_names=None) -> dict:
     """跑完一轮，返回**每一步的中间结果**（归因要用）。"""
     gold_nodes = gold_nodes or []
     out: dict = {"question": question, "rewritten": question, "step": "ok"}
@@ -164,24 +165,38 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
         out["faithful"] = None
         return out
 
-    # ── ⓪ 查询改写 ──────────────────────────────────────────────
-    if do_rewrite and history:
-        previous = next((text for role, text in reversed(history) if role == 'user'), '')
-        if intent_method == "llm" and llm_intent(
-                client, st.llm_model, question, previous_question=previous) == "其他":
-            return refuse_out_of_scope()
+    def clarify(candidates=()) -> dict:
+        options = list(dict.fromkeys(candidates))
+        if out['intent'] != '相互作用':
+            prompt = '无法确定你指的是哪种药，请在问题中写出完整药名。'
+            options = []
+        elif len(options) > 2:
+            prompt = '上文提到了多种药物。你想查询哪两种药的相互作用？请选择两种或输入两个完整药名。'
+        elif len(options) == 1:
+            prompt = f'目前只识别到「{options[0]}」。另一种药是什么？请在同一个问题中写出两个完整药名。'
+        else:
+            prompt = '无法确定你要查询的两种药物，请在同一个问题中写出两个完整药名。'
+        out.update(step='澄清', rewritten=question, entities=[], drug_candidates=options,
+                   answer=prompt + '\n\n尚未查询相互作用，请勿据此判断用药安全。', faithful=None)
+        return out
+
+    recent = last_exchange(history or []) if do_rewrite else []
+    previous = recent[0][1] if recent else ''
+    out['intent'] = (llm_intent(client, st.llm_model, question, previous_question=previous)
+                     if intent_method == 'llm' else rule_intent(question))
+    if out['intent'] == '其他':
+        return refuse_out_of_scope()
+    interaction = out['intent'] == '相互作用' or bool(COMBINE.search(question))
+    if recent and not interaction and not PAIR.search(question):
         resp = client.chat.completions.create(
             model=st.llm_model, temperature=0, max_tokens=200,
             messages=[{"role": "user",
-                       "content": rewrite_prompt(history, question)}])
+                       "content": rewrite_prompt(recent, question)}])
         out["rewritten"] = (resp.choices[0].message.content or "").strip()
-    say(f"      ⓪ 改写 → {out['rewritten']}")
-
-    # ── ① 意图识别 ──────────────────────────────────────────────
-    if intent_method == "llm":
-        out["intent"] = llm_intent(client, st.llm_model, out["rewritten"])
-    else:
-        out["intent"] = rule_intent(out["rewritten"])
+        if intent_method == 'llm':
+            out['intent'] = llm_intent(client, st.llm_model, out['rewritten'])
+        else:
+            out['intent'] = rule_intent(out['rewritten'])
     say(f"      ① 意图 → {out['intent']}")
     if out["intent"] not in INTENT_LABELS:
         out["intent"] = "其他"
@@ -192,7 +207,33 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     if load_state is not None:
         state = load_state(session)
         names, prefixes, aliases = state['names'], state['prefixes'], state['aliases']
+        drug_names = state['drug_names']
         pinyin, max_len, fewshot = state['pinyin'], state['max_len'], state['fewshot']
+
+    def drugs_in(text):
+        return mentions(text, names, prefixes, aliases, max_len,
+                        drug_names if drug_names is not None else names)
+
+    if interaction or PAIR.search(question) or out['intent'] == '相互作用':
+        current = drugs_in(question)
+        context = drugs_in('\n'.join(text for _, text in recent))
+        if interaction:
+            out['intent'] = '相互作用'
+        resolved = resolve_pair(question, current, context)
+        if resolved is None:
+            return clarify(current.drugs + context.drugs)
+        out['rewritten'] = resolved
+    elif recent and out['rewritten'] != question:
+        current = drugs_in(question)
+        context = drugs_in('\n'.join(text for _, text in recent))
+        proposed = drugs_in(out['rewritten'])
+        added = set(proposed.drugs) - set(current.drugs)
+        if (not set(current.drugs).issubset(proposed.drugs)
+                or (added and (context.ambiguous or len(context.drugs) != 1
+                               or added != set(context.drugs)))
+                or (SINGLE.search(question) and len(context.drugs) != 1 and proposed.drugs)):
+            return clarify()
+    say(f"      ⓪ 改写 → {out['rewritten']}")
 
     # ── ② 实体链接 ──────────────────────────────────────────────
     allowed = INTENT_LABELS.get(out["intent"], ("Drug", "Disease", "Population"))
@@ -239,6 +280,11 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
                     f"（「{piece}」在图谱中没有同名字面，这里按读音理解为「{node}」"
                     f"——如果理解错了，请用完整药名再问一次。）\n\n")
                 say(f"      ② 拼音兜底 → {piece} ≈ {node}")
+
+    if out['intent'] == '相互作用':
+        linked = [name for name in ents if drug_names is None or name in drug_names]
+        if len(linked) != 2 or len(ents) != 2:
+            return clarify(linked)
 
     if not ents:
         out["step"] = "无实体"
@@ -385,6 +431,8 @@ def main(argv: list[str] | None = None) -> int:
     summary: dict = {}
     with driver.session() as s:
         names, prefixes, aliases = build_index(s)
+        drug_names = frozenset(row['name'] for row in s.run(
+            "MATCH (d:Drug) WHERE coalesce(d.quality,'ok') <> 'junk' RETURN d.name AS name"))
         max_len = max((len(x) for x in names), default=2)
 
         gold_rows_cache: dict[str, list] = {}
@@ -433,6 +481,7 @@ def main(argv: list[str] | None = None) -> int:
                 out = run_turn(s, client, st, question, intent_gold=intent_gold,
                                gold_nodes=gold_nodes, gold_rows=g_rows,
                                history=history, names=names, prefixes=prefixes, aliases=aliases,
+                               drug_names=drug_names,
               pinyin=None,   # ⚠️ 评测**不启用**拼音兜底：冻结产物的口径不变
                                max_len=max_len, fewshot=fewshot,
                                intent_method=args.intent,

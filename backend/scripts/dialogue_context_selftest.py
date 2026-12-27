@@ -1,0 +1,158 @@
+#!/usr/bin/env python3
+"""多轮联用追问回归：只从紧邻上下文补药名，多药或歧义先澄清，不访问图谱。"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+BACKEND = Path(__file__).resolve().parents[1]
+REPO_ROOT = BACKEND.parent
+for path in (str(BACKEND), str(REPO_ROOT / "scripts")):
+    if path not in sys.path:
+        sys.path.insert(0, path)
+
+from l5_pipeline import run_turn  # noqa: E402
+
+PASSED = []
+FAILED = []
+DRUGS = ("骨肽片", "双蚁祛湿通络胶囊", "洛索洛芬钠胶囊", "洛索洛芬钠片",
+         "卡维地洛片", "依度沙班", "布洛芬")
+NAMES = set(DRUGS) | {"阿司匹林肠溶片", "阿司匹林片", "类风湿关节炎"}
+PREFIXES = {
+    "卡维地洛": [("卡维地洛片", ("Drug",))],
+    "阿司匹林": [("阿司匹林肠溶片", ("Drug",)), ("阿司匹林片", ("Drug",))],
+}
+STATE = {
+    "names": NAMES, "prefixes": PREFIXES, "aliases": {}, "pinyin": None,
+    "max_len": max(map(len, NAMES)), "fewshot": [], "drug_names": frozenset(DRUGS),
+}
+SETTINGS = SimpleNamespace(llm_model="fake-dialogue-model")
+
+
+class FakeModel:
+    def __init__(self, replies=()):
+        self.replies = list(replies)
+        self.calls = []
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        content = self.replies.pop(0)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=content))])
+
+
+class NoQuery:
+    def run(self, *_args, **_kwargs):
+        raise AssertionError("澄清或仅改写场景不应进入图谱查询")
+
+
+def check(name, condition, detail=""):
+    (PASSED if condition else FAILED).append(name)
+    print(f"  {'✓' if condition else '✗'} {name} {detail}", flush=True)
+
+
+def main():
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    state = lambda _session: STATE
+    print("多轮联用追问 · 药名歧义与上下文边界")
+    question = "这两种药能一起吃吗？"
+    history = [("user", "类风湿关节炎可以用哪些药？"),
+               ("assistant", "可选用骨肽片、双蚁祛湿通络胶囊、洛索洛芬钠胶囊、洛索洛芬钠片。")]
+    model = FakeModel()
+    out = run_turn(NoQuery(), model, SETTINGS, question, history=history,
+                   intent_method="rule", load_state=state)
+    check("上轮出现多种药时拒绝擅自选两种",
+          out["step"] == "澄清" and out["rewritten"] == question and not out.get("cypher"),
+          str(out.get("drug_candidates")))
+    check("候选完整保留且不重复",
+          set(out.get("drug_candidates", [])) == {"骨肽片", "双蚁祛湿通络胶囊",
+                                                  "洛索洛芬钠胶囊", "洛索洛芬钠片"})
+    check("未查询图谱也未生成药名", not model.calls and not out.get("evidence")
+          and "尚未查询" in out["answer"])
+
+    history_two = [("user", "类风湿关节炎可以用哪些药？"),
+                   ("assistant", "可选用骨肽片和双蚁祛湿通络胶囊。")]
+    model = FakeModel([""])
+    out = run_turn(NoQuery(), model, SETTINGS, question, history=history_two,
+                   intent_method="rule", load_state=state)
+    check("上轮恰好两种药才补全并进入查询",
+          out["step"] != "澄清"
+          and out["rewritten"] == "骨肽片和双蚁祛湿通络胶囊能一起吃吗？"
+          and set(out.get("entities", [])) == {"骨肽片", "双蚁祛湿通络胶囊"}, str(out.get("entities")))
+
+    model = FakeModel([""])
+    out = run_turn(NoQuery(), model, SETTINGS, "能一起吃吗？", history=history_two,
+                   intent_method="rule", load_state=state)
+    check("省略药名的联用追问同样需要恰好两种",
+          out["step"] != "澄清"
+          and out["rewritten"] == "骨肽片和双蚁祛湿通络胶囊能一起吃吗？")
+
+    out = run_turn(NoQuery(), FakeModel(), SETTINGS, question,
+                   history=[("user", "医生开了骨肽片。"), ("assistant", "骨肽片用于相关疾病。")],
+                   intent_method="rule", load_state=state)
+    check("上轮只有一种药时追问另一种药",
+          out["step"] == "澄清" and out["drug_candidates"] == ["骨肽片"]
+          and "另一种药是什么" in out["answer"])
+
+    out = run_turn(NoQuery(), FakeModel([""]), SETTINGS, "骨肽片和布洛芬能一起吃吗？",
+                   intent_method="rule", load_state=state)
+    check("直接写全两种药可进入正常查询",
+          out["step"] != "澄清" and set(out.get("entities", [])) == {"骨肽片", "布洛芬"})
+    out = run_turn(NoQuery(), FakeModel(), SETTINGS, "骨肽片、布洛芬和依度沙班能一起吃吗？",
+                   intent_method="rule", load_state=state)
+    check("直接写三种药不猜其中两种",
+          out["step"] == "澄清"
+          and set(out["drug_candidates"]) == {"骨肽片", "布洛芬", "依度沙班"})
+
+    history_old = [
+        ("user", "我在吃骨肽片。"), ("assistant", "骨肽片是药品。"),
+        ("user", "给我讲个笑话。"), ("assistant", "抱歉，只处理用药问题。"),
+        ("user", "类风湿关节炎可以用哪些药？"), ("assistant", "建议咨询医生。"),
+    ]
+    out = run_turn(NoQuery(), FakeModel(), SETTINGS, question, history=history_old,
+                   intent_method="rule", load_state=state)
+    check("只读取紧邻一轮，不把更早无关药名带入",
+          out["step"] == "澄清" and not out["drug_candidates"]
+          and "骨肽片" not in out["answer"] + out["rewritten"])
+
+    model = FakeModel(["禁忌", "骨肽片有什么禁忌？", "禁忌"])
+    out = run_turn(NoQuery(), model, SETTINGS, "它有什么禁忌？",
+                   history=history_two, intent_method="llm", load_state=state)
+    check("上下文有多个药时单药指代先澄清，不任选一个",
+          out["step"] == "澄清" and out["rewritten"] == "它有什么禁忌？"
+          and not out.get("entities") and len(model.calls) == 3)
+
+    model = FakeModel(["禁忌", "布洛芬有什么禁忌？", "禁忌"])
+    out = run_turn(NoQuery(), model, SETTINGS, "它有什么禁忌？",
+                   history=[("user", "医生开了骨肽片。"), ("assistant", "骨肽片是药品。")],
+                   intent_method="llm", load_state=state)
+    check("模型改写凭空换成无关药名时拦截",
+          out["step"] == "澄清" and out["rewritten"] == "它有什么禁忌？"
+          and not out.get("entities"))
+
+    model = FakeModel(["禁忌", "骨肽片有什么禁忌？", "禁忌", ""])
+    out = run_turn(NoQuery(), model, SETTINGS, "它有什么禁忌？",
+                   history=[("user", "医生开了骨肽片。"), ("assistant", "骨肽片是药品。")],
+                   intent_method="llm", load_state=state)
+    check("上下文唯一药名时正常补全单药追问",
+          out["step"] != "澄清" and out["rewritten"] == "骨肽片有什么禁忌？"
+          and out.get("entities") == ["骨肽片"])
+
+    history_ambiguous = [("user", "医生开了阿司匹林片。"), ("assistant", "阿司匹林肠溶片和阿司匹林片不同。")]
+    out = run_turn(NoQuery(), FakeModel(), SETTINGS, "它和布洛芬能一起吃吗？",
+                   history=history_ambiguous, intent_method="rule", load_state=state)
+    check("上下文药名前缀有歧义时不自动补全",
+          out["step"] == "澄清" and out["rewritten"] == "它和布洛芬能一起吃吗？")
+
+    print(f"\n通过 {len(PASSED)} 项，失败 {len(FAILED)} 项。")
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

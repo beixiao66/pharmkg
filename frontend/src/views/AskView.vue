@@ -4,12 +4,14 @@ import { ElMessage } from 'element-plus'
 import api, { humanizeError } from '../api'
 import { isDirected, levelLabel, typeLabel } from '../labels'
 import EvidenceGraph from '../components/EvidenceGraph.vue'
+import { buildHistory } from '../askContext'
 
 //: 一轮一个对象：{question, answer, meta}
 //: meta 里存接口返回的全部字段（意图、实体、Cypher、证据、忠实度…）。
 const turns = ref([])
 const q = ref('')
 const busy = ref(false)
+const candidatePick = ref({ turn: -1, names: [] })
 
 //: 空态里给的三个示例。点一下就发出去——比让用户自己编一个问题容易得多，
 //: 也顺带把"这个系统能问什么"演示了。
@@ -40,21 +42,7 @@ watch(turns, async () => {
 const convId = ref(null)
 const convs = ref([])
 
-//: 送给后端的多轮历史：**只含有答案的轮次**（失败/拒答的不算上下文）。
-//:
-//: ⚠️ **必须截断**。后端 `AskRequest.history` 有 `max_length=10` 的硬上限，
-//:    而这里原来把**全部**轮次都发过去——聊到第 11 轮时每次提问都返回 422，
-//:    界面上就是一句「提问失败：history: List should have at most 10 items…」。
-//:
-//:    为什么是 6 而不是 10：后端只在**改写**那一步用 `history[-3:]`（§6.2 的上下文窗口），
-//:    发满 10 条纯属浪费 token；6 条给 3 轮窗口留了足够冗余，也给"以后窗口调大"留了空间。
-//:    **截断在前端做，后端仍保留 10 的防守上限**（接口不该假设调用方守规矩）。
-const HISTORY_TURNS = 6
-const history = computed(() =>
-  turns.value.filter((turn) => turn.answer && (turn.meta?.step === 'ok'
-    || (turn.meta?.restored && turn.meta.evidence)))
-    .slice(-HISTORY_TURNS)
-    .map((t) => ({ question: t.question, answer: t.answer })))
+const history = computed(() => buildHistory(turns.value))
 
 async function refreshConversations() {
   try {
@@ -74,6 +62,7 @@ async function refreshConversations() {
 async function loadConversation(id) {
   convId.value = id
   pinned.value = null
+  candidatePick.value = { turn: -1, names: [] }
   try {
     // ⚠️ **必须显式传 limit**。后端默认值曾经是 6（= 3 轮），前端不带参数就
     //    只拿到最后 3 轮 —— 用户的第 4 轮之前**凭空消失**，界面上没有任何提示
@@ -114,6 +103,7 @@ async function newConversation() {
     convId.value = data.id
     turns.value = []
     pinned.value = null
+    candidatePick.value = { turn: -1, names: [] }
     await refreshConversations()
   } catch (e) {
     ElMessage.error('新建会话失败：' + humanizeError(e))
@@ -146,9 +136,10 @@ async function persist(text, data) {
   }
 }
 
-async function send() {
-  const text = q.value.trim()
+async function askQuestion(raw) {
+  const text = String(raw || '').trim()
   if (!text || busy.value) return
+  candidatePick.value = { turn: -1, names: [] }
   busy.value = true
   try {
     // ⚠️ 这里**不用**捕获后静默——`/ask` 可能因为 LLM 未配置(503)、索引未建、
@@ -157,7 +148,7 @@ async function send() {
       question: text, history: history.value,
     })
     turns.value.push({ question: text, answer: data.answer, meta: data })
-    q.value = ''
+    if (q.value.trim() === text) q.value = ''
     pinned.value = null      // 新问题 → 右栏跟到最新一轮
     await persist(text, data) // 落库（失败静默，不打断体验）
   } catch (e) {
@@ -165,6 +156,31 @@ async function send() {
   } finally {
     busy.value = false
   }
+}
+
+function send() {
+  return askQuestion(q.value)
+}
+
+function isPicked(index, name) {
+  return candidatePick.value.turn === index && candidatePick.value.names.includes(name)
+}
+
+function toggleCandidate(index, name) {
+  if (candidatePick.value.turn !== index) candidatePick.value = { turn: index, names: [] }
+  const names = candidatePick.value.names
+  if (names.includes(name)) {
+    candidatePick.value = { turn: index, names: names.filter((item) => item !== name) }
+  } else if (names.length < 2) {
+    candidatePick.value = { turn: index, names: [...names, name] }
+  }
+}
+
+function queryPickedPair(index) {
+  if (candidatePick.value.turn !== index || candidatePick.value.names.length !== 2) return
+  const [first, second] = candidatePick.value.names
+  candidatePick.value = { turn: -1, names: [] }
+  askQuestion(`${first}和${second}能一起吃吗？`)
 }
 
 /** 把 `/ask` 返回的证据（原始图结构）适配成 EvidenceGraph 要的形状。
@@ -193,7 +209,7 @@ function asGraph(ev) {
 const STEP_HINT = {
   ok: '',
   领域拒答: '当前问答限定在药品、疾病和用药安全相关内容。',
-  澄清: '图谱里这条名字对应多个条目，所以先回问而不是猜。',
+  澄清: '存在多个候选或指代不明确时先回问，不擅自推断药名。',
   无实体: '没能从问题里认出图谱中的实体——按"无据拒答"处理，不用常识硬答。',
   白名单未过: '生成的查询没通过只读校验，已被拦下。',
   执行失败: '查询执行出错，已中止（不会拿不完整的结果凑答案）。',
@@ -328,6 +344,28 @@ const faithfulText = computed(() => {
             </div>
 
             <div class="ask__text" :data-test="`answer-${i}`">{{ t.answer || '…' }}</div>
+
+            <div v-if="t.meta?.step === '澄清' && t.meta.drug_candidates?.length >= 2"
+                 class="ask__candidates">
+              <p>
+                选择两种药物
+                <small>已选 {{ candidatePick.turn === i ? candidatePick.names.length : 0 }}/2</small>
+              </p>
+              <div class="ask__candidateList">
+                <button v-for="name in t.meta.drug_candidates" :key="name" type="button"
+                        class="ph-chip" :class="{ 'is-picked': isPicked(i, name) }"
+                        :aria-pressed="isPicked(i, name)" :disabled="busy"
+                        @click="toggleCandidate(i, name)">
+                  {{ name }}
+                </button>
+              </div>
+              <el-button size="small" type="primary"
+                         :disabled="busy || candidatePick.turn !== i || candidatePick.names.length !== 2"
+                         :data-test="`confirm-pair-${i}`"
+                         @click="queryPickedPair(i)">
+                查询这两种药
+              </el-button>
+            </div>
 
             <!-- 多轮改写：改写后和原问题不同才显示，否则是噪音 -->
             <p v-if="t.meta && t.meta.rewritten && t.meta.rewritten !== t.question"
@@ -548,6 +586,22 @@ const faithfulText = computed(() => {
 }
 .ask__rewritten { margin: var(--ph-s2) 0 0; font-size: 12px; color: var(--ph-ink-3); }
 .ask__restored { margin: var(--ph-s2) 0 0; font-size: 12px; color: var(--ph-ink-3); }
+.ask__candidates {
+  display: grid; gap: 8px; justify-items: start;
+  margin-top: 12px; padding: 10px 12px;
+  border: 1px solid var(--ph-line); border-radius: 6px;
+  background: #fbfbfa;
+}
+.ask__candidates p { margin: 0; font-size: 12px; color: var(--ph-ink-2); }
+.ask__candidates small { margin-left: 6px; color: var(--ph-ink-3); }
+.ask__candidateList {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  max-height: 168px; overflow-y: auto; padding-right: 4px;
+}
+.ask__candidateList .ph-chip.is-picked {
+  border-color: var(--ph-brand); background: var(--ph-brand-soft);
+  color: var(--ph-brand); font-weight: 600;
+}
 
 /* 标签：描边小方块，不用药丸形——药丸是"状态"，这些是"检索到的字段" */
 .ask__tags {
