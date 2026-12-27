@@ -1,10 +1,16 @@
 """按已核对的单成分清单同步专属关系；默认只检查。"""
 import argparse
 import csv
+import sys
 from collections import defaultdict
+from pathlib import Path
 
 from audit_interactions import driver
 from ddinter_io import LEVEL_RANK, REPO_ROOT, load_mapping, load_records
+
+BACKEND = Path(__file__).resolve().parents[1] / 'backend'
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
 
 REVIEW = REPO_ROOT / 'data' / 'processed' / 'ingredient_review.csv'
 OWNER = 'pharmkg-ingredient-v1'
@@ -81,11 +87,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--apply', action='store_true')
     args = parser.parse_args()
+    mapping, records = load_mapping(), load_records()
     with REVIEW.open(encoding='utf-8-sig', newline='') as source:
-        rows, pairs = prepare(csv.DictReader(source), load_mapping(), load_records())
+        rows, pairs = prepare(csv.DictReader(source), mapping, records)
+    from app.ingredient_governance import approved_mapping_rows, mark_governance_synced
+    governed = approved_mapping_rows()
+    if governed:
+        rows, pairs = prepare([*rows, *governed], mapping, records)
     with driver() as connection, connection.session() as session:
         execute = session.execute_write if args.apply else session.execute_read
         execute(sync, rows, pairs, args.apply)
+    if args.apply and governed:
+        mark_governance_synced(governed)
     print('已同步' if args.apply else '预检通过', len(rows), '个映射，', len(pairs), '条成分相互作用')
 
 

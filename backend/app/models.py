@@ -80,6 +80,26 @@ class AdminAudit(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class IngredientReview(Base):
+    __tablename__ = 'ingredient_review'
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    drug: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
+    ingredient: Mapped[str | None] = mapped_column(String(120))
+    english: Mapped[str | None] = mapped_column(String(200))
+    ddinter_id: Mapped[str | None] = mapped_column(String(32))
+    source: Mapped[str | None] = mapped_column(String(500))
+    status: Mapped[str] = mapped_column(String(16), server_default='pending', nullable=False)
+    proposed_by: Mapped[int | None] = mapped_column(BigInteger)
+    reason: Mapped[str | None] = mapped_column(String(300))
+    reviewed_by: Mapped[int | None] = mapped_column(BigInteger)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sync_status: Mapped[str] = mapped_column(String(16), server_default='not_synced', nullable=False)
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    sync_error: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class Conversation(Base):
     """一次会话（多轮对话的容器）。"""
 

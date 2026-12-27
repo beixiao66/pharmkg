@@ -1,0 +1,121 @@
+"""受控的单成分审核规则与单药增量同步；候选值不来自自动猜测。"""
+from collections import defaultdict
+from urllib.parse import urlsplit
+import re
+
+from audit_interactions import candidate_key
+
+OWNER = 'pharmkg-ingredient-v1'
+LIMITS = {'drug': 200, 'ingredient': 120, 'english': 200, 'ddinter_id': 32, 'source': 500}
+
+
+class MappingError(ValueError):
+    pass
+
+
+def validate_mapping(row, mapping, records):
+    clean = {}
+    for field, limit in LIMITS.items():
+        value = row.get(field)
+        if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
+            raise MappingError(f'映射字段缺失或超长：{field}')
+        clean[field] = value.strip()
+    if re.search('复方|缓释|控释|注射|滴眼|外用|软膏|吸入|喷雾', clean['drug']):
+        raise MappingError('复方及特殊剂型暂不支持在线单成分映射')
+    if candidate_key(clean['drug']) != candidate_key(clean['ingredient']):
+        raise MappingError('药名与成分无法对应，请线下复核')
+    try:
+        source = urlsplit(clean['source'])
+        if source.scheme != 'https' or not source.hostname or source.username or not source.path.strip('/'):
+            raise ValueError
+    except ValueError as exc:
+        raise MappingError('请提供可追溯的 HTTPS 说明书或证据链接') from exc
+    if mapping.get(clean['english'], {}).get('cn_name') != clean['ingredient']:
+        raise MappingError('成分中文名与本地 DDInter 英文药名映射不一致')
+    observed = set()
+    for record in records:
+        for key, name in (('DDInterID_A', 'Drug_A'), ('DDInterID_B', 'Drug_B')):
+            if record.get(key) == clean['ddinter_id']:
+                observed.add(record.get(name))
+    if observed != {clean['english']}:
+        raise MappingError('DDInter 编号与英文成分名未在原始记录中唯一对应')
+    return clean
+
+
+def raw_ingredients(records):
+    names = defaultdict(set)
+    for record in records:
+        for key, name in (('DDInterID_A', 'Drug_A'), ('DDInterID_B', 'Drug_B')):
+            names[record[key]].add(record[name])
+    return names
+
+
+def sync_approved(transaction, row, mapping, records, apply=True):
+    """预检和写入共用校验；仅补齐缺失的单药映射和成分相互作用。"""
+    row = validate_mapping(row, mapping, records)
+    raw_names = raw_ingredients(records)
+    nodes = transaction.run('''MATCH (ingredient:Ingredient)
+        RETURN ingredient.id AS id, coalesce(ingredient.name,'') AS name,
+               coalesce(ingredient.name_en,'') AS name_en''').data()
+    known = {}
+    for node in nodes:
+        if not node['id'] or node['id'] in known:
+            raise MappingError('图谱中存在无编号或重复的 Ingredient 节点')
+        known[node['id']] = (node['name'], node['name_en'])
+    target = row['ddinter_id']
+    desired = (row['ingredient'], row['english'])
+    if target in known and known[target] != desired:
+        raise MappingError('图谱中相同 DDInter 编号的成分属性冲突')
+    known[target] = desired
+    for identity, (_, english) in known.items():
+        if raw_names.get(identity) != {english}:
+            raise MappingError(f'成分节点与 DDInter 原始编号或英文名冲突：{identity}')
+    drugs = transaction.run('''MATCH (drug:Drug {name:$drug}) WHERE coalesce(drug.quality,'') <> 'junk'
+        OPTIONAL MATCH (drug)-[edge:HAS_INGREDIENT]->(item)
+        RETURN count(DISTINCT drug) AS total, collect(edge{.owner,.source,.status,id:item.id}) AS links''',
+        drug=row['drug']).single()
+    if drugs['total'] != 1:
+        raise MappingError('图谱中未唯一找到该非垃圾药品节点')
+    if drugs['links'] and drugs['links'] != [dict(owner=OWNER, source=row['source'], status='verified', id=target)]:
+        raise MappingError('该药品已有其他成分或证据来源，不允许覆盖')
+    levels = defaultdict(set)
+    for record in records:
+        left, right = record['DDInterID_A'], record['DDInterID_B']
+        if left != right and target in (left, right):
+            levels[tuple(sorted((left, right)))].add(record['Level'])
+    expected = {}
+    for key, values in levels.items():
+        if len(values) != 1 or next(iter(values)) not in {'Major', 'Moderate', 'Minor', 'Unknown'}:
+            raise MappingError('DDInter 原始分级冲突或无法识别')
+        if all(identity in known for identity in key):
+            expected[key] = next(iter(values))
+    edges = transaction.run('''MATCH (left:Ingredient)-[edge:INGREDIENT_DDI {owner:$owner,source:'ddinter'}]-(right:Ingredient)
+        WHERE left.id < right.id AND left.id IN $known AND right.id IN $known
+        RETURN left.id AS left, right.id AS right, edge.level AS level''',
+        owner=OWNER, known=list(known)).data()
+    present = defaultdict(list)
+    for edge in edges:
+        key = (edge['left'], edge['right'])
+        if target in key:
+            present[key].append(edge['level'])
+    for key, values in present.items():
+        if len(values) != 1 or expected.get(key) != values[0]:
+            raise MappingError(f'现有成分相互作用分级与原始 DDInter 冲突：{key[0]} / {key[1]}')
+    missing = [dict(left=key[0], right=key[1], level=level)
+               for key, level in sorted(expected.items()) if key not in present]
+
+    if not apply:
+        return row
+    transaction.run('''MERGE (ingredient:Ingredient {id:$id})
+        ON CREATE SET ingredient.name=$name, ingredient.name_en=$english''',
+        id=target, name=row['ingredient'], english=row['english']).consume()
+    transaction.run('''MATCH (drug:Drug {name:$drug}), (ingredient:Ingredient {id:$id})
+        WHERE coalesce(drug.quality,'') <> 'junk'
+        MERGE (drug)-[:HAS_INGREDIENT {owner:$owner, status:'verified', source:$source}]->(ingredient)''',
+        drug=row['drug'], id=target, owner=OWNER, source=row['source']).consume()
+    if missing:
+        transaction.run('''UNWIND $pairs AS pair
+            MATCH (left:Ingredient {id:pair.left}), (right:Ingredient {id:pair.right})
+            MERGE (left)-[:INGREDIENT_DDI {owner:$owner, source:'ddinter', level:pair.level}]->(right)''',
+            pairs=missing, owner=OWNER).consume()
+    return row

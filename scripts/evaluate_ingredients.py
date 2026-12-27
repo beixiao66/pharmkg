@@ -1,7 +1,13 @@
 """只读验收：清单与图一致性、原始分级、直接与成分匹配增量。"""
 import csv
+import sys
 from collections import Counter, defaultdict
 from itertools import combinations
+from pathlib import Path
+
+BACKEND = Path(__file__).resolve().parents[1] / 'backend'
+if str(BACKEND) not in sys.path:
+    sys.path.insert(0, str(BACKEND))
 
 from audit_interactions import driver, drug_inventory
 from import_ingredients import OWNER, REVIEW, load_records
@@ -12,6 +18,9 @@ def evaluate(session):
     with REVIEW.open(encoding='utf-8-sig', newline='') as source:
         expected = Counter((row['drug'], row['ddinter_id'], row['ingredient'], row['english'], row['source'])
                            for row in csv.DictReader(source) if row['status'] == 'verified')
+    from app.ingredient_governance import approved_mapping_rows
+    expected.update((row['drug'], row['ddinter_id'], row['ingredient'], row['english'], row['source'])
+                    for row in approved_mapping_rows())
     actual = Counter(tuple(row.values()) for row in session.run('''
         MATCH (drug:Drug)-[link:HAS_INGREDIENT {owner:$owner,status:'verified'}]->(item:Ingredient)
         RETURN drug.name, item.id, item.name, item.name_en, link.source''', owner=OWNER))
