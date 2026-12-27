@@ -250,6 +250,9 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 & $PY scripts\import_ddi.py --stats-only        # 只读：图规模 + 验收查询
 & $PY scripts\import_ddi.py                     # 全量（约 9 秒）
 & $PY scripts\import_ddi.py --reset             # 只清 source=ddinter 的数据，不动 L1 骨架
+& $PY scripts\import_ingredients.py             # 预检药品、成分和原始 DDInter 编号
+& $PY scripts\import_ingredients.py --apply     # 在 L2 导入或重建完毕后同步成分证据
+& $PY scripts\evaluate_ingredients.py           # 只读验收，口径见 docs/interaction-coverage.md
 ```
 
 导入后的完整规模、两个覆盖口径、验收查询见
