@@ -5,7 +5,6 @@ const props = defineProps({ risk: { type: Object, required: true } })
 //: 等级 → 印章的颜色与文案。
 //: ⚠️ 未收录**不给绿色**：绿色在中文 UI 里＝安全，而"图谱没收录"与
 //:    "临床上没有风险"在这里根本分不开（全图只有 15 万条 DDInter 边）。
-const LABEL = { Major: '高风险', Moderate: '中等风险', Minor: '轻微', Unknown: '等级未知' }
 function stampCls(lv) {
   if (lv === 'Major') return 'ph-stamp--danger'
   if (lv === 'Moderate') return 'ph-stamp--warn'
@@ -21,23 +20,24 @@ const hasAnyTag = computed(() =>
   <div class="rk">
     <!-- ① 逐对相互作用 ------------------------------------------------ -->
     <h3 class="rk__h">① 药物两两相互作用<span class="rk__n">{{ risk.pairs.length }} 对</span></h3>
-    <el-empty v-if="!risk.pairs.length" description="药箱里不足两味药" />
+    <el-empty v-if="!risk.pairs.length" description="添加至少两种药物后可检查联用风险" />
 
     <div v-for="(p, i) in risk.pairs" :key="i" class="rk__item" :data-test="`pair-${i}`">
       <div class="rk__row">
         <div class="rk__pair"><b>{{ p.drug_a }}</b><i>↔</i><b>{{ p.drug_b }}</b></div>
         <span v-if="p.level" class="ph-stamp" :class="stampCls(p.level)">
-          {{ LABEL[p.level] || p.level }}<template v-if="p.level"> · {{ p.level }}</template>
+          {{ p.level_label }}
         </span>
-        <span v-else class="ph-stamp ph-stamp--muted" data-test="no-record">未收录</span>
-        <span class="rk__src">{{ p.source || p.note || '—' }}</span>
+        <span v-else class="ph-stamp ph-stamp--muted" data-test="no-record">{{ p.level_label }}</span>
+        <span v-if="p.source" class="rk__src">{{ p.source }}</span>
       </div>
-      <p v-if="p.risk_hint" class="rk__hint" data-test="risk-hint">{{ p.risk_hint }}</p>
+      <p class="rk__hint" data-test="risk-hint">{{ p.note }}{{ p.risk_hint }}</p>
     </div>
 
     <!-- ② 人群与过敏史 ------------------------------------------------ -->
     <h3 class="rk__h">② 特殊人群与过敏史</h3>
-    <p v-if="!hasAnyTag" class="ph-muted">
+    <p v-if="!risk.coverage.box_size" class="ph-muted">添加药物后可核对相关禁忌。</p>
+    <p v-else-if="!hasAnyTag" class="ph-muted">
       还没有设置人群标签或过敏史 —— 设置了才会做这一项检查。
     </p>
     <template v-else>
@@ -47,26 +47,26 @@ const hasAnyTag = computed(() =>
       <el-empty v-if="!risk.population.length" description="没有查到相关禁忌记录，不代表一定安全，请结合说明书咨询医生或药师" />
       <div v-for="(h, i) in risk.population" :key="i" class="rk__item" :data-test="`pop-${i}`">
         <div class="rk__row">
-          <div class="rk__pair"><b>{{ h.drug }}</b><i>禁用于</i><b>{{ h.tag }}</b></div>
+          <div class="rk__pair"><b>{{ h.drug }}</b><i>·</i><b>{{ h.tag }}</b></div>
           <span class="ph-stamp ph-stamp--danger">禁忌</span>
           <span class="rk__src">
-            {{ h.graph_node && h.graph_node !== h.tag ? '说明书 · 已对齐' : '说明书' }}
+            药品说明书相关记录
           </span>
         </div>
-        <p class="rk__hint">{{ h.evidence || '（无原句）' }}</p>
+        <p class="rk__hint">{{ h.evidence || '请核对完整说明书，并咨询医生或药师。' }}</p>
       </div>
     </template>
 
     <!-- ③ 覆盖度 ------------------------------------------------------ -->
     <h3 class="rk__h">③ 数据覆盖</h3>
-    <dl class="rk__cov">
+    <dl v-if="risk.coverage.box_size" class="rk__cov">
       <div><dt>药箱药数</dt><dd>{{ risk.coverage.box_size }}</dd></div>
       <div><dt>检查的药对</dt><dd>{{ risk.coverage.pairs_checked }}</dd></div>
-      <div><dt>相互作用边</dt><dd>{{ risk.coverage.interaction_edges_total.toLocaleString() }}</dd></div>
+      <div><dt>全库相互作用记录</dt><dd>{{ risk.coverage.interaction_edges_total.toLocaleString() }}</dd></div>
       <div>
-        <dt>人群禁忌边</dt>
+        <dt>全库人群禁忌记录</dt>
         <dd>{{ risk.coverage.population_edges_total }}
-          <span class="rk__sub">high {{ risk.coverage.population_edges_high }}</span>
+          <span class="rk__sub">高置信度 {{ risk.coverage.population_edges_high }} 条</span>
         </dd>
       </div>
     </dl>

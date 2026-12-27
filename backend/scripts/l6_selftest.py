@@ -203,8 +203,9 @@ def main() -> int:
               pairs[0]["level"] == "Major",
               f"{pairs[0]['drug_a']}↔{pairs[0]['drug_b']} {pairs[0]['level']}")
         no_edge = [p for p in pairs if p["level"] is None]
-        check("**无记录的药对也出卡**，且写明「未收录」",
-              all(p["note"] and "未收录" in p["note"] for p in no_edge),
+        check("无记录的药对也出卡，说明具体原因",
+              all(pair['note'] and pair['interaction_status'] in ('insufficient_data', 'no_record')
+                  for pair in no_edge),
               f"{len(no_edge)} 对无记录")
         check("**无记录的卡带 risk_hint，明说「未收录 ≠ 可以同服」**",
               all("不代表可以同服" in (p.get("risk_hint") or "") or
@@ -247,8 +248,8 @@ def main() -> int:
         check("**数据覆盖报出来了**：人群边 12 条 / high 8 条",
               cov["population_edges_total"] == 12 and cov["population_edges_high"] == 8,
               f"total={cov['population_edges_total']} high={cov['population_edges_high']}")
-        check("覆盖说明里写明「没查到不等于没有」",
-              "没查到不等于没有" in cov["note"])
+        check("覆盖说明不把未命中解释为没有禁忌",
+              "不代表没有禁忌" in cov["note"])
         check("相互作用总边数报出来（15 万级）",
               cov["interaction_edges_total"] > 100000,
               f"{cov['interaction_edges_total']:,}")

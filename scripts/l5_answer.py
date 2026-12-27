@@ -57,7 +57,8 @@ sys.path.insert(0, str(REPO_ROOT / "backend"))
 QUESTIONS_FILE = REPO_ROOT / "data" / "eval" / "l5_questions.csv"
 OUT_FILE = REPO_ROOT / "data" / "eval" / "l5_answers.json"
 
-DISCLAIMER = "以上内容来自知识图谱，仅供参考，不能替代医生诊断。"
+from app.interaction_guidance import (DISEASE_NOTICE, DISCLAIMER, LEVEL_INFO,
+                                      QUERY_FAILED, covered_names, guidance)
 
 #: 列出实体名时最多写几个，其余用「等 N 个」带过。
 #:
@@ -188,8 +189,13 @@ def evidence_cypher(intent: str, entities: list[str], session) -> tuple[str, dic
         return cy, {"nodes": [], "edges": [], "cypher": cy, "rows": [],
                     "error": f"{type(exc).__name__}"}
 
-    return cy, {"nodes": list(nodes.values()), "edges": list(edges.values()),
+    evidence = {"nodes": list(nodes.values()), "edges": list(edges.values()),
                 "cypher": cy, "rows": rows}
+    if intent == '相互作用' and e1:
+        level = evidence['edges'][0]['props'].get('level') if edges else None
+        covered = not edges and len(covered_names(session, entities)) == 2
+        evidence['interaction'] = guidance(bool(edges), level, covered=covered)
+    return cy, evidence
 
 
 # ---------------------------------------------------------------- 模板回答
@@ -210,13 +216,6 @@ def _list(names: list[str]) -> str:
 #: ⚠️ 措辞必须留余地：说「通常建议避免」而不是「禁止」，因为
 #: **数据库记录的是"这对组合存在相互作用"，不是"你必须停药"**。
 #: 用户拍板（决策 #43）：可以给行动建议，但必须限定措辞并明确不是个体化医嘱。
-LEVEL_INFO: dict[str, tuple[str, str]] = {
-    "Major": ("高风险", "这两种药联用时可能造成严重后果，通常建议避免同时使用"),
-    "Moderate": ("中等风险", "联用时可能需要调整剂量或加强监测，具体由医生判断"),
-    "Minor": ("轻微", "风险相对较小，通常无需特别处理，但仍建议留意身体反应"),
-    "Unknown": ("严重程度未知",
-                "数据库没有给出这一对的等级，这不等于「轻微」，建议按最坏情况对待"),
-}
 
 #: 数据来源说明——每条相互作用答案都带上，让"等级 Major"这个原始值仍可追溯。
 INTERACTION_SOURCE = ("数据来源：DDInter 药物相互作用数据库"
@@ -241,10 +240,21 @@ def template_answer(intent: str, entities: list[str], ev: dict) -> str:
     现在每条答案都：先给**结论**（是什么等级、能不能）、再给**这个等级意味着什么**
     （固定释义）、然后**说明边界**（不是个体化医嘱）、最后**给出处**。
     """
-    if not ev["nodes"] and not ev["edges"]:
-        return ("图谱里没有找到与这个问题相关的记录。\n\n"
-                "这不代表没有风险——可能只是本系统没有收录相关内容。"
-                "请以药品说明书与医生、药师的判断为准。\n\n" + DISCLAIMER)
+    if ev.get('error'):
+        return QUERY_FAILED
+    if intent == '相互作用' and len(entities) == 2:
+        result = ev.get('interaction') or guidance(
+            bool(ev['edges']), ev['edges'][0]['props'].get('level') if ev['edges'] else None)
+        title = f"{entities[0]}与{entities[1]}的相互作用：「{result['level_label']}」。"
+        source = INTERACTION_SOURCE.format(level=result['level']) if result['level'] else ''
+        return '\n\n'.join(filter(None, [title, result['note'] + result['risk_hint'], source]))
+    if not ev['nodes'] and not ev['edges']:
+        return {
+            '禁忌': '暂未查到相关禁忌记录。这不代表没有禁忌，请核对药品说明书并咨询医生或药师。',
+            '适应症': '暂未查到该药物关联的疾病。请以药品说明书中的适应症为准。',
+            '疾病用药': '暂未查到该疾病的关联药物。这不代表没有可用药物，请咨询医生。',
+            '药品信息': '暂未查到该药品的信息，请核对完整药名和剂型。',
+        }.get(intent, '暂未查到相关记录，不能据此判断用药是否安全。')
 
     # ⚠️ 踩过两次，第二次是用户抽检表照出来的，值得记清楚。
     #
@@ -270,17 +280,6 @@ def template_answer(intent: str, entities: list[str], ev: dict) -> str:
     drugs = [n["name"] for n in ev["nodes"] if n["label"] == "Drug" and n["name"]]
 
     if intent == "相互作用":
-        if len(entities) > 1 and levels:
-            lv = levels[0]
-            zh, meaning = LEVEL_INFO.get(lv, (lv, "数据库未给出这个等级的说明"))
-            # ① 结论 → ② 这个等级意味着什么 → ③ 边界 → ④ 出处。
-            #    用户问的是「能一起吃吗」，所以第一句之后必须**正面回应**，
-            #    但仍限定成"一般性提示"，不当个体化医嘱。
-            return (f"{entities[0]} 与 {entities[1]} 之间存在「{zh}」的相互作用。\n\n"
-                    f"按药物相互作用数据库的分级，「{zh}」意味着{meaning}。"
-                    f"这是基于数据库记录的一般性提示，不是针对你个人情况的判断——"
-                    f"是否调整用药请咨询医生或药师。\n\n"
-                    f"{INTERACTION_SOURCE.format(level=lv)}。{DISCLAIMER}")
         # ⚠️ `INTERACTS_WITH` 是无向关系，图里存的方向不由我们决定：
         #    实测 `依度沙班 -[INTERACTS_WITH]-> 卡维地洛片`——`to` 端恰好是实体自己。
         #    所以"对方药"要挑**不在 entities 里**的那一端，不能只看 `to`。
@@ -295,16 +294,12 @@ def template_answer(intent: str, entities: list[str], ev: dict) -> str:
                 f"这里只列出数据库已收录的部分，未列出的不代表没有相互作用。"
                 f"{DISCLAIMER}")
     if intent == "疾病用药":
-        return (f"图谱记录 {entities[0]} 的推荐用药共 {len(names)} 种："
-                f"{_list(names)}。\n\n"
-                f"这些是公开图谱『疾病-推荐药物』关系里的记录，不是临床指南；"
-                f"该关系存在噪声（例如给病毒性感染列出抗生素），"
-                f"请以说明书与医生判断为准。{DISCLAIMER}")
+        return f"查询到与{entities[0]}相关的药物共 {len(names)} 种：{_list(names)}。\n\n{DISEASE_NOTICE}"
     if intent == "适应症":
-        return (f"图谱记录 {entities[0]} 出现在 {len(names)} 个疾病的推荐用药中："
+        return (f"查询到与{entities[0]}相关的疾病共 {len(names)} 种："
                 f"{_list(names)}。\n\n"
                 f"这是从公开图谱反查出来的关联，不代表这些疾病都是它的适应症；"
-                f"准确的适应症请以药品说明书为准。{DISCLAIMER}")
+                f"准确的适应症请以药品说明书为准。")
     if intent == "禁忌":
         if len(entities) > 1:
             # ⚠️ 原写法是 `根据图谱，{entities[0]} 与该情况存在禁忌关系（高置信度）`——
@@ -320,27 +315,23 @@ def template_answer(intent: str, entities: list[str], ev: dict) -> str:
                 drug = e["from"]
                 target = e["to"]
             conf = (ev["edges"][0]["props"] or {}).get("confidence", "") if ev["edges"] else ""
-            conf_s = f"（{conf} 置信度）" if conf else ""
+            conf_s = '（高置信度记录）' if conf == 'high' else '（需核实）'
             # 「禁忌」与「风险等级」性质不同：禁忌是说明书里**不应使用**的规定，
             # 不是"风险有多高"的评分——这一点要让用户分清。
-            return (f"{drug} 在说明书里明确禁用于 {target}{conf_s}。\n\n"
-                    f"说明书原句：「{evid}」。\n\n"
-                    f"禁忌与「风险高低」不是一回事：它是说明书规定「不应使用」的情形，"
-                    f"不存在「剂量调小一点就能用」的说法。请遵医嘱。{DISCLAIMER}")
+            excerpt = f'说明书摘录：「{evid}」\n\n' if evid else ''
+            return (f"查到{drug}与「{target}」相关的用药禁忌{conf_s}。\n\n"
+                    f"{excerpt}请核对完整说明书，并咨询医生或药师。")
         return (f"图谱记录 {entities[0]} 的禁忌共 {len(targets)} 条："
                 f"{_list(targets)}。\n\n"
-                f"这些是说明书里写明「不应使用」的情形，与风险等级不是一回事。"
-                f"{DISCLAIMER}")
+                f"仅列出已收录的高置信度记录，请核对完整说明书并咨询医生或药师。")
     if intent == "药品信息":
         en = None
         for n in ev["nodes"]:
             en = n["props"].get("name_en") or en
         if en:
-            return (f"{entities[0]} 的英文名是 {en}。{DISCLAIMER}")
-        return (f"图谱里没有收录 {entities[0]} 的英文名。{DISCLAIMER}")
-    return ("图谱里没有找到与这个问题相关的记录。\n\n"
-            "这不代表没有风险——可能只是本系统没有收录。"
-            "请以药品说明书与医生、药师的判断为准。\n\n" + DISCLAIMER)
+            return f"{entities[0]} 的英文名是 {en}。"
+        return f"暂未查到{entities[0]}的英文名。"
+    return '暂未查到相关记录，不能据此判断用药是否安全。'
 
 
 # ---------------------------------------------------------------- 忠实度检查

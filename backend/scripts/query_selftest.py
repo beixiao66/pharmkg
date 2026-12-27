@@ -10,9 +10,8 @@ L8/L9 · 医药查询接口自测（`/query/*`）
 
 * **垃圾药名必须被过滤**：实测有 30 个 `quality='junk'` 的名字（`SP`/`Ⅰ`/`冻干`/
   `8-11`…）被当成推荐用药，出现 591 次。接口过滤一层，页面才好放心显示。
-* **"未收录"必须显式且带风险提示**：`found=False` 时要有 `risk_hint`，
-  且标签是「未收录」而不是绿色对勾——"没查到"和"没有"分不开。
-* **严重程度未知不等于轻微**：`Unknown` 要提示按最坏情况对待。
+* 缺少单药覆盖与未查到组合记录分别提示，都不等于可以同服。
+* 严重程度未知不等于轻微或高风险。
 * **不存在的东西要 404**，不能返回空列表让人以为"没有记录"。
 
 用法
@@ -130,13 +129,13 @@ def main() -> int:
                        headers=h)
         i2 = r.json() if r.status_code == 200 else {}
         check("200 且 found=False", r.status_code == 200 and i2.get("found") is False)
-        check("**标签是「未收录」而不是'轻微/安全'**",
-              i2.get("level_label") == "未收录", str(i2.get("level_label")))
-        check("**必须带 risk_hint（未收录 ≠ 可以同服）**",
-              "≠" in (i2.get("risk_hint") or ""),
+        check("单药无覆盖时显示数据不足",
+              i2.get('interaction_status') == 'insufficient_data' and i2.get('level_label') == '数据不足', str(i2))
+        check("必须提示不能据此判断可以同服",
+              "不代表可以同服" in (i2.get("risk_hint") or ""),
               (i2.get("risk_hint") or "")[:40])
-        check("带覆盖说明（只收录 15 万对）",
-              "150,522" in (i2.get("coverage_note") or ""))
+        check("说明数据来源和局限，不硬编码过期数字",
+              'DDInter' in i2.get('coverage_note', '') and '1,387' not in i2['coverage_note'])
 
         print("\n── 不存在的东西要 404，不能返回空列表 ──")
         r = client.get("/query/disease-drugs", params={"name": "不存在的病"},

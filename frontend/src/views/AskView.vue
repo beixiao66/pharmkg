@@ -225,10 +225,10 @@ const STEP_HINT = {
   ok: '',
   领域拒答: '当前问答限定在药品、疾病和用药安全相关内容。',
   澄清: '存在多个候选或指代不明确时先回问，不擅自推断药名。',
-  无实体: '没能从问题里认出图谱中的实体——按"无据拒答"处理，不用常识硬答。',
-  白名单未过: '生成的查询没通过只读校验，已被拦下。',
-  执行失败: '查询执行出错，已中止（不会拿不完整的结果凑答案）。',
-  超条数上限: '查询返回行数超过上限，已拒绝以免拖垮服务。',
+  无实体: '请使用完整的药品或疾病名称。',
+  白名单未过: '本次查询未执行。',
+  执行失败: '查询未完成，不代表没有相关记录。',
+  超条数上限: '结果过多，请缩小查询范围。',
 }
 
 // ── 右栏：证据常驻 ────────────────────────────────────────────
@@ -301,9 +301,10 @@ function sourceLabel(s) {
 
 const faithfulText = computed(() => {
   const meta = evi.value && evi.value.t && evi.value.t.meta
-  if (!meta) return '忠实度 —'
-  if (meta.faithful === false) return '忠实度 未通过'
-  return meta.restored ? '忠实度 未保存' : '忠实度 通过'
+  if (meta?.restored) return '核对结果未保存'
+  if (meta?.evidence_consistent === false) return '查询结果与依据不一致，请谨慎参考'
+  if (meta?.faithful === false) return '名称与依据不一致，请谨慎参考'
+  return meta?.faithful === true ? '回答中的名称与依据核对通过' : '未校验'
 })
 </script>
 
@@ -350,7 +351,7 @@ const faithfulText = computed(() => {
               <span v-if="levelOf(t)" class="ph-stamp" :class="stampClass(levelOf(t))"
                     data-test="answer-level">{{ levelLabel(levelOf(t)) }} {{ levelOf(t) }}</span>
               <span v-if="t.meta && t.meta.faithful === false"
-                    class="ph-stamp ph-stamp--warn">忠实度未过</span>
+                    class="ph-stamp ph-stamp--warn">回答与依据可能不一致</span>
               <button v-if="t.meta" type="button" class="ask__pin"
                       :class="{ on: eviIdx === i }"
                       :data-test="`pin-${i}`" @click="pin(i)">
@@ -390,18 +391,18 @@ const faithfulText = computed(() => {
             <!-- 多轮改写：改写后和原问题不同才显示，否则是噪音 -->
             <p v-if="t.meta && t.meta.rewritten && t.meta.rewritten !== t.question"
                class="ask__rewritten" data-test="rewritten">
-              改写为：{{ t.meta.rewritten }}
+              根据上下文理解为：{{ t.meta.rewritten }}
             </p>
 
             <p v-if="t.meta?.step === '澄清'" class="ph-hint">等待确认，尚未查询</p>
             <div v-else-if="t.meta && !t.meta.restored" class="ask__tags">
-              <span>意图 {{ t.meta.intent || '—' }}</span>
+              <span>查询类型：{{ t.meta.intent || '—' }}</span>
               <span v-for="e in t.meta.entities" :key="e">{{ e }}</span>
-              <span data-test="row-count">命中 {{ t.meta.row_count }} 行</span>
+              <span v-if="t.meta.step === 'ok'" data-test="row-count">{{ t.meta.evidence?.interaction?.level_label || `查询返回 ${t.meta.row_count} 条记录` }}</span>
             </div>
             <!-- 从库里恢复的轮次没有 intent/entities/row_count（未持久化），如实说明 -->
             <p v-else-if="t.meta" class="ask__restored">
-              从历史记录恢复，意图与实体当时未保存
+              历史问答记录
             </p>
 
             <p v-if="t.meta && t.meta.step !== '澄清' && STEP_HINT[t.meta.step]"
@@ -423,11 +424,14 @@ const faithfulText = computed(() => {
         <p v-else-if="evi?.t.meta?.step === '领域拒答'" class="ask__eviEmpty" data-test="scope-refusal">
           本轮未执行图谱查询，没有用药结论或证据。请单独提出用药问题。
         </p>
-        <p v-else-if="evi?.t.meta?.restored && !evi.t.meta.cypher && !evi.t.meta.evidence"
+        <p v-else-if="evi?.t.meta?.step && evi.t.meta.step !== 'ok'" class="ask__eviEmpty">
+          {{ STEP_HINT[evi.t.meta.step] || '本轮没有可用的查询依据。' }}
+        </p>
+        <p v-else-if="evi?.t.meta?.restored && !evi.t.meta.evidence"
            class="ask__eviEmpty">这轮历史对话没有保存查询语句或图谱证据，请查看左侧答复。</p>
         <template v-else-if="evi && evi.t.meta">
-          <EvidenceGraph v-if="evi.t.meta.evidence" :graph="asGraph(evi.t.meta.evidence)" />
-          <p v-else class="ph-muted">这一轮没有可画的证据子图（可能是拒答或需要澄清）。</p>
+          <EvidenceGraph v-if="evi.t.meta.evidence?.nodes?.length" :graph="asGraph(evi.t.meta.evidence)" />
+          <p v-else class="ph-hint">本轮没有可展示的图谱依据，不能据此判断用药安全。</p>
 
           <!-- 四行"体量 + 出处"：翻历史也拿得到，不会变成一片"未入库" -->
           <div class="ask__eviRows">
@@ -440,9 +444,9 @@ const faithfulText = computed(() => {
           <!-- 这两项是"当时那次查询"的结果，没入库就如实说，不装成 0 -->
           <div class="ask__eviChips">
             <span v-if="evi.t.meta.row_count !== undefined && evi.t.meta.row_count !== null">
-              命中 {{ evi.t.meta.row_count }} 行
+              查询返回 {{ evi.t.meta.row_count }} 条记录
             </span>
-            <span v-else>命中行数未保存</span>
+            <span v-else>记录条数未保存</span>
             <span>{{ faithfulText }}</span>
           </div>
 
@@ -454,7 +458,7 @@ const faithfulText = computed(() => {
                （为什么不去补存：那 20 行原始数据体积大，而答案已经是对它的解读；
                 更关键的是图谱若变了，会出现"旧行配新答案"的不一致。） -->
           <p v-if="evi.t.meta.restored" class="ph-muted">
-            「命中结果」当时没有保存，所以这里没有表格；答案正文、Cypher 与证据子图都已保存。
+            历史记录未保存查询结果明细。
           </p>
           <details v-else-if="evi.t.meta.rows_preview" class="ask__rows">
             <summary>命中结果（最多 20 行）</summary>
@@ -481,8 +485,7 @@ const faithfulText = computed(() => {
                    @click="send">提问</el-button>
       </div>
       <p class="ask__hint">
-        多轮：接着问「它和依度沙班能一起吃吗？」——系统会把「它」补成上文提到的药名。
-        图谱数据仅供参考，不能替代医生或药师的判断。
+        药名不明确时，请核对包装并选择具体药品。查询结果不能替代医生或药师的专业判断。
       </p>
     </div>
   </div>

@@ -14,6 +14,7 @@ for path in (str(BACKEND), str(REPO_ROOT / "scripts")):
         sys.path.insert(0, path)
 
 from l5_pipeline import run_turn  # noqa: E402
+from app.interaction_guidance import guidance, QUERY_FAILED
 
 PASSED = []
 FAILED = []
@@ -64,6 +65,25 @@ def main():
             pass
     state = lambda _session: STATE
     print("多轮联用追问 · 药名歧义与上下文边界")
+    check('有记录但无等级不等于未查到或高风险',
+          all(guidance(True, level)['interaction_status'] == 'unknown_severity'
+              and '最坏' not in guidance(True, level)['risk_hint']
+              for level in ('Unknown', '', None)))
+    check('轻微分级不作无需处理的承诺', '无需' not in guidance(True, 'Minor')['risk_hint'])
+    check('有覆盖但无组合记录仍提示不能确认同服',
+          guidance(False, covered=True)['interaction_status'] == 'no_record'
+          and '不代表可以同服' in guidance(False, covered=True)['risk_hint'])
+
+    class BrokenEvidence:
+        def run(self, query, **params):
+            if 'e0' in params:
+                raise RuntimeError('mock evidence error')
+            return []
+
+    out = run_turn(BrokenEvidence(), FakeModel(['MATCH (drug:Drug) RETURN drug.name']),
+                   SETTINGS, '骨肽片和依度沙班能一起吃吗？', intent_method='rule', load_state=state)
+    check('证据查询异常不伪装成空结果', out['step'] == '执行失败' and out['answer'] == QUERY_FAILED
+          and out.get('faithful') is None and not out.get('interaction_status'), str(out['step']))
     model = FakeModel(["相互作用"])
     out = run_turn(NoQuery(), model, SETTINGS, "氯沙坦 + 非布司他",
                    intent_method="llm", load_state=state)

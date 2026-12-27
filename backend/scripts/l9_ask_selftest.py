@@ -121,9 +121,9 @@ def main() -> int:
         check("等级用中文「高风险」而不是英文码",
               "高风险" in ans and "「高风险」" in ans, ans[:40])
         check("**正面回应「能不能」**（给出行动建议）",
-              "通常建议避免同时使用" in ans)
-        check("**限定措辞**：明确不是个体化医嘱 + 让去问医生",
-              "不是针对你个人情况" in ans and "咨询医生" in ans)
+              "请勿自行调整剂量或停药" in ans)
+        check("高风险提示要求专业评估，并返回分级状态",
+              a.get('interaction_status') == 'graded' and "咨询医生" in ans)
         check("出处里保留原始等级 Major（可追溯到 DDInter）",
               "DDInter" in ans and "Major" in ans)
 
@@ -172,6 +172,12 @@ def main() -> int:
               and "尚未查询" in (ambiguous.get("answer") or ""))
 
         print("\n── 药名简称歧义：分组候选与确认 ──")
+        insufficient = client.post('/ask', headers=h, json={'question': '骨肽片和去痛片能一起吃吗？'}).json()
+        check('两药均无覆盖：不宣称无风险或已核验',
+              insufficient.get('interaction_status') == 'insufficient_data'
+              and '不代表可以同服' in insufficient['answer']
+              and insufficient['faithful'] is None and insufficient['evidence_consistent'] is None,
+              insufficient.get('answer', ''))
         name_clarify = client.post("/ask", headers=h, json={"question": "氯沙坦 + 非布司他"}).json()
         groups = name_clarify.get("drug_groups") or []
         check("简称氯沙坦返回完整药品选项，不替用户选",
@@ -366,8 +372,8 @@ def main() -> int:
         r = client.post("/ask", json={"question": "不存在药能治什么病？"}, headers=h)
         missing = r.json() if r.status_code == 200 else {}
         ans = missing.get("answer") or ""
-        check("在范围内但没认出实体：保留「没有认出图谱」说明，不冒充域外拒答",
-              missing.get("step") == "无实体" and "没有认出图谱" in ans
+        check("未识别药品时提示核对名称，不冒充域外拒答",
+              missing.get("step") == "无实体" and "暂未识别" in ans and missing.get('faithful') is None
               and "不代表没有相关信息" in ans and "不属于本系统的用药问答范围" not in ans,
               f"step={missing.get('step')} {(ans or '')[:60]}")
 

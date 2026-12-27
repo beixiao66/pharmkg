@@ -1,5 +1,5 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import api, { humanizeError } from '../api'
 
@@ -14,6 +14,8 @@ async function searchDisease() {
   const q = diseaseQ.value.trim()
   if (!q) return
   busyD.value = true
+  diseaseHits.value = []
+  drugs.value = null
   try {
     diseaseHits.value = (await api.get('/query/diseases', { params: { q } })).data
     if (!diseaseHits.value.length) ElMessage.info('图谱里没有以这个前缀开头的疾病')
@@ -31,7 +33,7 @@ async function loadDrugs(name) {
     drugs.value = (await api.get('/query/disease-drugs',
                                  { params: { name } })).data
   } catch (e) {
-    ElMessage.error('查询推荐用药失败：' + humanizeError(e))
+    ElMessage.error('关联药物查询失败：' + humanizeError(e))
   }
 }
 
@@ -42,6 +44,11 @@ const optionsA = ref([])
 const optionsB = ref([])
 const inter = ref(null)
 const busyI = ref(false)
+const interactionError = ref('')
+watch([drugA, drugB], () => {
+  inter.value = null
+  interactionError.value = ''
+}, { flush: 'sync' })
 
 //: 示例入口。点一下就走完整查询——比让用户自己编一个名字容易，
 //: 也顺带演示"这一页能查什么"。
@@ -67,8 +74,9 @@ async function remoteSearch(q, target) {
     const { data } = await api.get('/drugs/search', { params: { q } })
     const items = data.items.map((x) => ({ value: x.name, label: x.name }))
     target.value = items
-  } catch {
+  } catch (error) {
     target.value = []
+    ElMessage.error('药品检索失败：' + humanizeError(error))
   }
 }
 
@@ -76,11 +84,14 @@ async function checkInteraction() {
   if (!drugA.value || !drugB.value) return
   busyI.value = true
   inter.value = null
+  interactionError.value = ''
+  const first = drugA.value
+  const second = drugB.value
   try {
-    inter.value = (await api.get('/query/interaction',
-                                 { params: { drug_a: drugA.value, drug_b: drugB.value } })).data
+    const { data } = await api.get('/query/interaction', { params: { drug_a: first, drug_b: second } })
+    if (drugA.value === first && drugB.value === second) inter.value = data
   } catch (e) {
-    ElMessage.error('相互作用查询失败：' + humanizeError(e))
+    if (drugA.value === first && drugB.value === second) interactionError.value = '查询未完成：' + humanizeError(e)
   } finally {
     busyI.value = false
   }
@@ -99,10 +110,10 @@ function stampCls(lv) {
   <div>
     <header class="ph-page">
       <h1>用药查询</h1>
-      <p>按病查推荐用药，或查两两药物之间的相互作用。</p>
+      <p>按疾病查询关联药物，或查询两种药物之间的相互作用。</p>
     </header>
     <el-card shadow="never" style="margin-bottom:14px">
-      <template #header>① 按病查推荐用药</template>
+      <template #header>① 按疾病查询关联药物</template>
       <el-input v-model="diseaseQ" placeholder="疾病名前缀，如 类风湿"
                 data-test="disease-q" @keyup.enter="searchDisease">
         <template #append>
@@ -119,7 +130,7 @@ function stampCls(lv) {
 
       <div v-if="diseaseHits.length" style="margin-top:10px" data-test="disease-hits">
         <div style="font-size:12px;color:#909399;margin-bottom:6px">
-          命中 {{ diseaseHits.length }} 个疾病（括号里是图里该病的推荐用药条数）
+          找到 {{ diseaseHits.length }} 种疾病（括号内为关联药物数量）
         </div>
         <el-button v-for="d in diseaseHits" :key="d.name" size="small"
                    style="margin:4px" :type="picked === d.name ? 'primary' : ''"
@@ -130,7 +141,7 @@ function stampCls(lv) {
 
       <div v-if="drugs" style="margin-top:14px" data-test="disease-result">
         <div style="font-size:13px;margin-bottom:6px">
-          <b>{{ drugs.disease }}</b> 的推荐用药共 <b>{{ drugs.total }}</b> 条
+          与 <b>{{ drugs.disease }}</b> 相关的药物共 <b>{{ drugs.total }}</b> 种
           <span v-if="drugs.truncated" style="color:#b88230">
             （结果被截断，只显示 {{ drugs.drugs.length }} 条）
           </span>
@@ -169,6 +180,7 @@ function stampCls(lv) {
           <el-button type="primary" :loading="busyI" style="width:100%"
                      data-test="check-interaction"
                      @click="checkInteraction">查询</el-button>
+          <el-alert v-if="interactionError" type="warning" :closable="false" :title="interactionError" />
         </el-col>
       </el-row>
 
@@ -198,10 +210,10 @@ function stampCls(lv) {
                   style="margin-top:8px" data-test="risk-hint"
                   :title="inter.risk_hint" />
         <div style="color:#606266;font-size:12px;margin-top:8px">
-          来源：{{ inter.source || '—' }}<br>
+          {{ inter.attribution }}<br>
           {{ inter.coverage_note }}
         </div>
-        <el-alert type="error" :closable="false" style="margin-top:8px"
+        <el-alert type="info" :closable="false" style="margin-top:8px"
                   :title="inter.disclaimer" />
       </div>
     </el-card>

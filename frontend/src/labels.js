@@ -32,7 +32,7 @@ const TYPE_LABEL = {
   INTERACTS_WITH: '相互作用',
   CONTRAINDICATED_FOR: '禁忌',
   CAUTION_FOR: '慎用',
-  RECOMMEND_DRUG: '推荐用药',
+  RECOMMEND_DRUG: '疾病关联药物',
   COMMON_DRUG: '常用药物',
   RECOMMEND_FOOD: '推荐食物',
   EAT_FOOD: '宜吃食物',

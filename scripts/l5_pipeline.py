@@ -74,7 +74,7 @@ MULTITURN_FILE = REPO_ROOT / "data" / "eval" / "l5_multiturn.csv"
 FEWSHOT_FILE = REPO_ROOT / "data" / "eval" / "l5_fewshot.csv"
 OUT_FILE = REPO_ROOT / "data" / "eval" / "l5_pipeline.json"
 
-DISCLAIMER = "以上内容来自知识图谱，仅供参考，不能替代医生诊断。"
+from app.interaction_guidance import DISCLAIMER, QUERY_FAILED
 LLM_TIMEOUT = 60.0
 LLM_RETRIES = 3
 
@@ -161,7 +161,7 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
         out["answer"] = (
             "这条提问不属于本系统的用药问答范围，或包含其他任务。请单独提出用药问题，"
             "例如“这两种药能一起吃吗？”并附上完整药名。\n\n"
-            "本系统仅供参考，不能替代医生诊断。")
+            + DISCLAIMER)
         out["faithful"] = None
         return out
 
@@ -177,7 +177,7 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
         else:
             prompt = '无法确定你要查询的两种药物，请在同一个问题中写出两个完整药名。'
         out.update(step='澄清', rewritten=question, entities=[], drug_candidates=options,
-                   answer=prompt + '\n\n尚未查询相互作用，请勿据此判断用药安全。', faithful=None)
+                   answer=prompt + '\n\n尚未查询，请先确认药名。', faithful=None)
         return out
 
     def clarify_names(text, intent):
@@ -271,8 +271,7 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     if ambiguities:
         # §13.3：有歧义就停下来反问，**不进 ③**
         out["step"] = "澄清"
-        out["answer"] = (f"你说的「{ambiguities[0]}」在图谱里对应多个条目，"
-                         f"请确认是哪一个，我再查。{DISCLAIMER}")
+        out["answer"] = f"「{ambiguities[0]}」对应多个条目，请补充完整名称。"
         out["faithful"] = None
         return out
 
@@ -313,12 +312,9 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
             #    问题明明在范围内（药物→适应症），失败的只是"认不出实体"。
             #    把三件事（超出范围 / 没认出实体 / 认出了但无数据）混成一句，
             #    会让用户以为系统不支持这类问题，从而放弃——这是实测反馈出来的。
-            "我在你的问题里没有认出图谱中的药物、疾病或人群名称，所以查不到东西。\n\n"
-            "这不代表没有相关信息，只是这条链路认不出它。可以试试："
-            "① 用图谱里存在的名称（可先在「图谱浏览」里搜一下）；"
-            "② 换个说法，例如「某某药和某某药能一起吃吗」「某某病可以用哪些药」。"
-            f"{DISCLAIMER}")
-        out["faithful"] = True
+            "暂未识别相关药品、疾病或人群名称。这不代表没有相关信息。"
+            "请核对药品完整名称和剂型，或补充疾病名称后再问。")
+        out["faithful"] = None
         return out
 
     # ── ③ Text2Cypher ───────────────────────────────────────────
@@ -330,7 +326,7 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     out["cypher"] = cypher
     if not ok:
         out["step"] = f"白名单未过"
-        out["answer"] = f"生成的查询未通过只读校验（{why}）。{DISCLAIMER}"
+        out["answer"] = '未能生成可执行的查询，请换一种说法再试。'
         return out
     say(f"      ③ Cypher → {cypher[:90]}")
 
@@ -339,7 +335,7 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
         rows = [norm_row(r) for r in session.run(cypher, timeout=10.0)]
     except Exception as exc:  # noqa: BLE001
         out["step"] = "执行失败"
-        out["answer"] = f"查询执行失败（{type(exc).__name__}）。{DISCLAIMER}"
+        out["answer"] = QUERY_FAILED
         return out
     if len(rows) > MAX_ROWS:
         out["step"] = "超条数上限"
@@ -349,8 +345,16 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     say(f"      ④ 执行 → {len(rows)} 行")
 
     # ── ⑤ 证据子图 + 回答 ───────────────────────────────────────
-    _cy, ev = evidence_cypher(out["intent"], ents, session)
+    try:
+        _cy, ev = evidence_cypher(out["intent"], ents, session)
+    except Exception as exc:
+        log(f'证据查询失败：{type(exc).__name__}')
+        ev = {'error': type(exc).__name__}
+    if ev.get('error'):
+        out.update(step='执行失败', answer=QUERY_FAILED, faithful=None, rows=[])
+        return out
     out["evidence"] = ev
+    out['interaction_status'] = ev.get('interaction', {}).get('interaction_status')
     # 一致性检查（用户拍板 (c)）：生成 Cypher 的字符串值必须能在证据里找到
     ev_texts = {n["name"] for n in ev["nodes"] if n["name"]}
     for e in ev["edges"]:
@@ -375,9 +379,12 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
         from l5_answer import llm_answer
         out["answer"] = pinyin_note + llm_answer(
             out["rewritten"], out["intent"], ents, ev, st)
-    f_ok, f_bad = faithfulness(out["answer"], ev, names)
-    out["faithful"] = f_ok
-    out["out_of_evidence"] = sorted(f_bad)
+    if ev['nodes'] or ev['edges']:
+        f_ok, f_bad = faithfulness(out["answer"], ev, names)
+        out["faithful"] = f_ok
+        out["out_of_evidence"] = sorted(f_bad)
+    else:
+        out.update(faithful=None, evidence_consistent=None)
 
     # ── 归因：逐级比对，第一个偏离的就是原因 ────────────────────
     if gold_rows is not None:

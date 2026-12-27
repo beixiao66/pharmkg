@@ -220,6 +220,7 @@ class MedicineBoxItem(OrmResponse):
 
 
 class RiskPair(BaseModel):
+    interaction_status: str
     drug_a: str
     drug_b: str
     level: str | None            # None = 图谱里没有这条边
@@ -324,6 +325,7 @@ class AskResponse(BaseModel):
 
     question: str
     rewritten: str              # 多轮改写后的问题（单轮时与 question 相同）
+    interaction_status: str | None = None
     intent: str | None
     entities: list[str]
     drug_candidates: list[str] = Field(default_factory=list)
@@ -365,6 +367,7 @@ class InteractionLookup(BaseModel):
     drug_a: str
     drug_b: str
     found: bool
+    interaction_status: str
     level: str | None
     level_label: str
     source: str | None

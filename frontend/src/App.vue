@@ -137,7 +137,7 @@ function logout() {
       </nav>
 
       <div class="side__foot">
-        <p class="side__note">图谱数据仅供学习参考<br />不能替代医生判断</p>
+        <p class="side__note">本系统提供用药知识查询与风险提示，仅供参考，不替代医生或药师的专业判断。</p>
         <!-- 谁 → 退出。两件事放在一行，比单独挂一个"退出登录"合理得多。 -->
         <div class="side__who">
           <span class="side__whoName" :title="user || '已登录'">{{ user || '已登录' }}</span>

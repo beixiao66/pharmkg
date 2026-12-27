@@ -240,13 +240,15 @@ function connectEvents() {
   <div>
     <header class="ph-page">
       <h1>医生在线问诊</h1>
-      <p v-if="isDoctor">查看待接诊患者，接诊后与患者进行真人交流。
+      <p v-if="isDoctor">接诊后可查看患者描述并回复。
         <small class="consult-live" :class="{ ok: connected }">{{ connected ? '实时更新已连接' : '正在重新连接实时更新（仍可手动发送）' }}</small>
       </p>
-      <p v-else>向在线医生发起问诊，由医生本人回复。这里不是 AI 自动答复。
+      <p v-else>发起模拟问诊后，等待医生角色的用户接诊并回复。
         <small class="consult-live" :class="{ ok: connected }">{{ connected ? '实时更新已连接' : '正在重新连接实时更新（仍可手动发送）' }}</small>
       </p>
     </header>
+    <el-alert title="本功能仅用于模拟医患交流。医生账号未经执业资质核验，不提供真实诊疗服务。"
+              type="info" :closable="false" style="margin-bottom:16px" />
 
     <el-row :gutter="14">
       <el-col :xs="24" :md="9">

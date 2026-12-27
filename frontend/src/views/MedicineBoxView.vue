@@ -8,6 +8,7 @@ import EvidenceGraph from '../components/EvidenceGraph.vue'
 
 const box = ref([])
 const risk = ref(null)
+const riskError = ref('')
 const vocab = ref([])
 const tags = ref([])
 //: 决策 #42：人群与过敏史是**两个字段**（过敏史不是「人群」，原来混在一起
@@ -67,16 +68,18 @@ function tagLabel(v) {
 }
 
 async function load() {
-  const [b, v] = await Promise.all([
-    api.get('/medicine-box'), api.get('/medicine-box/population-vocabulary'),
-  ])
-  box.value = b.data
-  vocab.value = v.data
+  risk.value = null
+  riskError.value = ''
   try {
+    const [medicines, vocabulary] = await Promise.all([
+      api.get('/medicine-box'), api.get('/medicine-box/population-vocabulary'),
+    ])
+    box.value = medicines.data
+    vocab.value = vocabulary.data
     risk.value = (await api.get('/medicine-box/risk')).data
     tags.value = [...(risk.value.population_tags || [])]
     allergyTags.value = [...(risk.value.allergy_history || [])]
-  } catch (e) { ElMessage.error('风险检查失败：' + humanizeError(e)) }
+  } catch (error) { riskError.value = '无法完成药箱检查：' + humanizeError(error) }
 }
 
 async function search() {
@@ -99,7 +102,7 @@ async function search() {
   } catch (e) {
     hits.value = []
     meta.value = { total: 0, truncated: false, matchedBy: null, aliasMatch: null }
-    searched.value = true
+    searched.value = false
     ElMessage.error('检索失败：' + humanizeError(e))
   } finally {
     searching.value = false
@@ -249,7 +252,7 @@ const graph = computed(() => {
              覆盖度必须显示：`儿童`/`老年`/… 在图里一条边都没有，
              只说「标了就会查」会让用户得到"没查到风险"＝假的安全感。 -->
         <div class="mb-label">
-          我的人群（括号里是该标签在图谱里的禁忌边数）
+          我的人群（括号内为相关禁忌记录数）
         </div>
         <el-select v-model="tags" multiple size="small" style="width:100%"
                    placeholder="如 妊娠期 / 哺乳期 / 儿童" data-test="tag-select">
@@ -270,7 +273,7 @@ const graph = computed(() => {
     </el-col>
     <el-col :span="15">
       <el-card v-if="risk">
-        <template #header>用药安全校验</template>
+        <template #header>药箱联用风险与禁忌提示</template>
 
           <!-- 汇总条：先给结论，再给逐对明细 -->
           <div class="mb-sum">
@@ -278,7 +281,7 @@ const graph = computed(() => {
               <b>{{ summary.drugs }}</b><span>药箱药物</span>
             </div>
             <div class="mb-sum__i">
-              <b>{{ summary.checked }}</b><span>已检查药对</span>
+              <b>{{ summary.checked }}</b><span>已查询组合</span>
             </div>
             <div class="mb-sum__i" :class="{ 'mb-sum__i--bad': summary.major }">
               <b>{{ summary.major }}</b><span>高风险</span>
@@ -287,7 +290,7 @@ const graph = computed(() => {
               <b>{{ summary.moderate }}</b><span>中等风险</span>
             </div>
             <div class="mb-sum__i">
-              <b>{{ summary.none }}</b><span>未收录</span>
+              <b>{{ summary.none }}</b><span>暂无组合记录或数据不足</span>
             </div>
           </div>
         <RiskCard :risk="risk" />
@@ -296,6 +299,10 @@ const graph = computed(() => {
         <el-alert type="error" :closable="false" style="margin-top:12px"
                   :title="risk.disclaimer" />
         <p class="ph-muted">{{ risk.attribution }}</p>
+      </el-card>
+      <el-card v-else-if="riskError">
+        <el-alert type="warning" :closable="false" :title="riskError" />
+        <el-button @click="load">重试</el-button>
       </el-card>
       <el-card v-else><el-skeleton :rows="6" animated /></el-card>
     </el-col>

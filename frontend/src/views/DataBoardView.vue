@@ -2,14 +2,15 @@
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api, { humanizeError } from '../api'
-import { levelLabel } from '../labels'
 
 const box = ref([])
 const risk = ref(null)
 const busy = ref(false)
+const boxReady = ref(false)
+const recordsError = ref(false)
 const records = ref([])
 const recordsTotal = ref(0)
-const todayCount = ref(0)
+const todayCount = ref(null)
 const loadingRecords = ref(false)
 const savingRecord = ref(false)
 const recordForm = ref({
@@ -57,7 +58,7 @@ function syncSelectedDrug() {
 const summary = computed(() => {
   const pairs = risk.value?.pairs || []
   return {
-    drugs: box.value.length,
+    drugs: boxReady.value ? box.value.length : '—',
     major: pairs.filter((pair) => pair.level === 'Major').length,
     moderate: pairs.filter((pair) => pair.level === 'Moderate').length,
     unrecorded: pairs.filter((pair) => !pair.level).length,
@@ -71,8 +72,8 @@ const reminders = computed(() => {
         || pair.level === 'Unknown' || !pair.level) {
       entries.push({
         title: `${pair.drug_a} + ${pair.drug_b}`,
-        detail: pair.risk_hint || pair.note || pair.level_label,
-        level: pair.level,
+        detail: `${pair.note || ''}${pair.risk_hint || ''}`,
+        label: pair.level_label,
       })
     }
   }
@@ -80,7 +81,7 @@ const reminders = computed(() => {
     entries.push({
       title: `${item.drug} · ${item.tag}`,
       detail: item.evidence || '说明书记录了相关禁忌，请咨询医生或药师。',
-      level: 'Major',
+      label: '人群或过敏禁忌',
     })
   }
   return entries
@@ -89,14 +90,13 @@ const reminders = computed(() => {
 async function load() {
   busy.value = true
   try {
-    const [boxResponse, riskResponse] = await Promise.all([
+    const [boxResponse, riskResponse] = await Promise.allSettled([
       api.get('/medicine-box'), api.get('/medicine-box/risk'),
     ])
-    box.value = boxResponse.data
-    risk.value = riskResponse.data
+    boxReady.value = boxResponse.status === 'fulfilled'
+    box.value = boxReady.value ? boxResponse.value.data : []
+    risk.value = riskResponse.status === 'fulfilled' ? riskResponse.value.data : null
     syncSelectedDrug()
-  } catch (error) {
-    ElMessage.error('加载个人用药摘要失败：' + humanizeError(error))
   } finally {
     busy.value = false
   }
@@ -112,11 +112,16 @@ async function loadRecords() {
       api.get('/medication-records', { params: { limit: 20 } }),
     ])
     if (request !== recordsRequest) return
+    recordsError.value = false
     todayCount.value = todayResponse.data.total || 0
     records.value = recentResponse.data.items || []
     recordsTotal.value = recentResponse.data.total || 0
   } catch (error) {
     if (request === recordsRequest) {
+      recordsError.value = true
+      todayCount.value = null
+      recordsTotal.value = 0
+      records.value = []
       ElMessage.error('加载服药记录失败：' + humanizeError(error))
     }
   } finally {
@@ -199,23 +204,24 @@ onMounted(() => {
         <b>{{ summary.drugs }}</b><span>药箱药物</span>
       </el-card>
       <el-card shadow="never">
-        <b>{{ summary.major }}</b><span>高风险组合</span>
+        <b>{{ risk ? summary.major : '—' }}</b><span>高风险联用组合</span>
       </el-card>
       <el-card shadow="never">
-        <b>{{ summary.moderate }}</b><span>中等风险组合</span>
+        <b>{{ risk ? summary.moderate : '—' }}</b><span>中等风险联用组合</span>
       </el-card>
       <el-card shadow="never">
-        <b>{{ summary.unrecorded }}</b><span>图谱未收录组合</span>
+        <b>{{ risk ? summary.unrecorded : '—' }}</b><span>暂无组合记录或数据不足</span>
       </el-card>
       <el-card shadow="never">
-        <b>{{ todayCount }}</b><span>今日已记录服药</span>
+        <b>{{ todayCount ?? '—' }}</b><span>今日已记录服药</span>
         <small>仅统计主动登记</small>
       </el-card>
     </div>
 
     <el-card shadow="never" class="board-section">
       <template #header>我的药箱</template>
-      <el-empty v-if="!box.length" description="药箱还是空的，添加正在使用的药物后会显示个人摘要。" />
+      <el-button v-if="!boxReady && !busy" @click="load">药箱加载失败，点击重试</el-button>
+      <el-empty v-else-if="boxReady && !box.length" description="药箱还是空的，添加正在使用的药物后会显示个人摘要。" />
       <div v-else class="board-drugs">
         <span v-for="item in box" :key="item.drug_id" class="ph-pouch">
           {{ item.drug_name }}
@@ -230,7 +236,7 @@ onMounted(() => {
           <small v-if="recordsTotal" class="ph-muted">共 {{ recordsTotal }} 条</small>
         </div>
       </template>
-      <form class="record-form" @submit.prevent="addRecord">
+      <form v-if="boxReady" class="record-form" @submit.prevent="addRecord">
         <div class="record-grid">
           <div class="record-field">
             <span>药物（来自药箱）</span>
@@ -268,7 +274,8 @@ onMounted(() => {
                      :disabled="!box.length">记录服药</el-button>
         </div>
       </form>
-      <el-table v-loading="loadingRecords" :data="records" size="small"
+      <el-button v-if="recordsError" :loading="loadingRecords" @click="loadRecords">服药记录加载失败，点击重试</el-button>
+      <el-table v-else v-loading="loadingRecords" :data="records" size="small"
                 empty-text="还没有服药记录">
         <el-table-column label="服药时间" min-width="145">
           <template #default="{ row }">{{ formatTakenAt(row.taken_at) }}</template>
@@ -295,21 +302,18 @@ onMounted(() => {
     </el-card>
 
     <el-card shadow="never" class="board-section">
-      <template #header>需要留意</template>
-      <el-empty v-if="!reminders.length" description="当前没有高风险、中等风险、未知程度或未收录组合提醒；没有提醒不代表安全。" />
+      <template #header>当前药箱提醒（不根据服药记录推断）</template>
+      <el-button v-if="!risk" :loading="busy" @click="load">暂时无法获取风险数据，点击重试</el-button>
+      <el-empty v-else-if="!reminders.length" description="暂无重点提醒，不代表可以安全用药。请到我的药箱核对全部组合及人群标签。" />
       <el-table v-else :data="reminders" size="small">
         <el-table-column prop="title" label="药物组合 / 提醒" min-width="190" />
-        <el-table-column label="图谱结果" width="130">
-          <template #default="{ row }">
-            {{ row.level ? levelLabel(row.level) : '未收录' }}
-          </template>
-        </el-table-column>
+        <el-table-column prop="label" label="提示类型" width="140" />
         <el-table-column prop="detail" label="说明" min-width="260" />
       </el-table>
     </el-card>
 
     <p class="ph-muted board-disclaimer">
-      {{ risk?.disclaimer || '图谱未收录不代表安全；本摘要不能替代医生或药师判断。' }}
+      {{ risk?.disclaimer }}
     </p>
   </div>
 </template>

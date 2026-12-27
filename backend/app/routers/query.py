@@ -27,8 +27,8 @@ from app.deps import get_current_user
 from app.models import AppUser
 #: 严重程度的中文标签与排序、免责声明、DDInter 署名——与药箱**共用一份**，
 #: 避免两个地方各写一套然后慢慢漂移。
-from app.routers.medicine_box import (DDINTER_ATTRIBUTION, DISCLAIMER,
-                                      LEVEL_LABEL, LEVEL_ORDER)
+from app.interaction_guidance import (DDINTER_ATTRIBUTION, DISEASE_NOTICE, DISCLAIMER,
+                                      covered_names, guidance)
 from app.schemas import (DiseaseDrugs, DiseaseHit, InteractionLookup)
 
 router = APIRouter(prefix="/query", tags=["医药查询"])
@@ -70,7 +70,7 @@ def search_diseases(q: str = Query(min_length=1, max_length=32),
 
 
 @router.get("/disease-drugs", response_model=DiseaseDrugs,
-            summary="按病查推荐用药")
+            summary="按疾病查询关联药物")
 def disease_drugs(name: str = Query(min_length=1, max_length=64),
                   limit: int = Query(default=200, ge=1, le=500),
                   user: AppUser = Depends(get_current_user)) -> DiseaseDrugs:
@@ -102,10 +102,7 @@ def disease_drugs(name: str = Query(min_length=1, max_length=64),
             disease=name, total=total,
             drugs=[{"name": r["name"], "source": r["src"]} for r in rows],
             truncated=total > len(rows),
-            disclaimer=("推荐用药来自 OpenCMKG 的『疾病-推荐药物』关系，"
-                        "「不是临床指南」；该关系存在明显噪声（例如给病毒性肠炎"
-                        "推荐抗生素、把已停用的药物仍列为推荐）。请以说明书与"
-                        "医生判断为准。"))
+            disclaimer=DISEASE_NOTICE)
     finally:
         drv.close()
 
@@ -115,13 +112,9 @@ def disease_drugs(name: str = Query(min_length=1, max_length=64),
 def interaction(drug_a: str = Query(min_length=1, max_length=64),
                 drug_b: str = Query(min_length=1, max_length=64),
                 user: AppUser = Depends(get_current_user)) -> InteractionLookup:
-    """查两味药之间的 `INTERACTS_WITH`。
-
-    ⚠️ **查不到不等于可以同服。** 图谱只收录 DDInter 中能与中国药名对齐的部分
-    （1,387 种药 / 150,522 对）。所以 `found: false` 时一定同时返回 `risk_hint`，
-    并且严重程度标签是「未收录」而不是绿色对勾。
-    """
-    st = get_settings()
+    """按两种不同药物查询；未查到记录不是安全结论。"""
+    if drug_a == drug_b:
+        raise HTTPException(422, '请选择两种不同的药物')
     drv = _driver()
     try:
         with drv.session() as s:
@@ -131,33 +124,17 @@ def interaction(drug_a: str = Query(min_length=1, max_length=64),
             if miss:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f"图谱里没有药物 {miss}（可先用 /drugs/search 找名字）")
+                    detail=f"暂未识别「{'、'.join(miss)}」，请核对完整药名和剂型。")
             row = s.run(
                 "MATCH (a:Drug {name: $a})-[r:INTERACTS_WITH]-(b:Drug {name: $b}) "
                 "RETURN r.level AS lv, r.source AS src LIMIT 1",
                 a=drug_a, b=drug_b).single()
-        if not row:
-            return InteractionLookup(
-                drug_a=drug_a, drug_b=drug_b, found=False,
-                level=None, level_label=LEVEL_LABEL[None], source=None,
-                note="图谱未收录这对组合的相互作用",
-                risk_hint=("图谱未收录 ≠ 可以同服。可能只是数据未覆盖，"
-                           "请以说明书与医生/药师判断为准。"),
-                disclaimer=DISCLAIMER, attribution=DDINTER_ATTRIBUTION,
-                coverage_note=("图谱收录 DDInter 中可与中国药名对齐的部分："
-                               "1,387 种药物、150,522 对相互作用。"))
-        lv = row["lv"]
+            covered = row is not None or len(covered_names(s, [drug_a, drug_b])) == 2
         return InteractionLookup(
-            drug_a=drug_a, drug_b=drug_b, found=True,
-            level=lv, level_label=LEVEL_LABEL.get(lv, lv),
-            source=row["src"], note="",
-            risk_hint="" if lv in ("Major", "Moderate") else
-            ("严重程度未知（Unknown）「不等于轻微」，请按最坏情况对待。"
-             if lv == "Unknown" else ""),
+            drug_a=drug_a, drug_b=drug_b, found=row is not None,
+            source=row['src'] if row else None,
+            **guidance(row is not None, row['lv'] if row else None, covered=covered),
             disclaimer=DISCLAIMER, attribution=DDINTER_ATTRIBUTION,
-            coverage_note=("图谱收录 DDInter 中可与中国药名对齐的部分："
-                           "1,387 种药物、150,522 对相互作用。"
-                           "DDInter 的批量文件只有风险等级，"
-                           "「机制/处理建议/替代用药不在其中」。"))
+            coverage_note='仅查询本系统收录的 DDInter 记录，数据不包含相互作用机制或个体化用药方案。')
     finally:
         drv.close()

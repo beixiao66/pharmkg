@@ -104,7 +104,7 @@ def main():
                    names=set(), prefixes={}, aliases={}, max_len=2, intent_method="llm")
     check("医药问题无法链接实体时保留独立说明，不冒充域外拒答",
           out["step"] == "无实体" and out["intent"] == "药品信息"
-          and "没有认出图谱" in out["answer"] and "不代表没有相关信息" in out["answer"])
+          and "暂未识别" in out["answer"] and "不代表没有相关信息" in out["answer"])
 
     check("直接调 LLM 包装也解析同一安全契约",
           llm_intent(FakeModel(["其他"]), "m", "写首诗") == "其他"

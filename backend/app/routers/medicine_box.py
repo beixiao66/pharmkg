@@ -39,6 +39,7 @@ from app.db import get_db
 from app.deps import get_current_user
 from app.drug_aliases import match_alias
 from app.models import AppUser, MedicineBox
+from app.interaction_guidance import DDINTER_ATTRIBUTION, DISCLAIMER, covered_names, guidance
 from app.schemas import (DrugHit, DrugSearchResult, MedicineBoxCreate,
                          MedicineBoxItem, MedicineBoxRisk,
                          PopulationTagsUpdate, RiskCoverage, RiskPair,
@@ -78,13 +79,6 @@ def _pinyin_index() -> PinyinIndex:
 #: 严重程度排序：**`Unknown` 单独一档**（§6.3）——它不是"最轻"，是"不知道"，
 #: 混进 Minor 会让用户以为风险低。
 LEVEL_ORDER = {"Major": 0, "Moderate": 1, "Minor": 2, "Unknown": 3, None: 4}
-LEVEL_LABEL = {"Major": "高风险", "Moderate": "中等", "Minor": "轻微",
-               "Unknown": "严重程度未知", None: "未收录"}
-
-DISCLAIMER = "以上结果来自知识图谱与公开数据集，仅供参考，不能替代医生或药师的判断。"
-
-#: DDInter 的许可要求署名（§6.3 的"来源标注"字段）。
-DDINTER_ATTRIBUTION = "药物相互作用数据来自 DDInter（CC BY-NC-SA 4.0）"
 
 #: 药箱规模上限。N 个药 → N(N-1)/2 对；50 个药是 1225 对，已经够大。
 MAX_BOX_SIZE = 50
@@ -386,28 +380,16 @@ def check_risk(user: AppUser = Depends(get_current_user),
                     "MATCH ()-[r:INTERACTS_WITH]->() RETURN count(r) AS c"
                 ).single()["c"]
 
+                covered = covered_names(s, name_of.values()) if len(ids) > 1 else set()
                 for i in range(len(ids)):
                     for j in range(i + 1, len(ids)):
                         a, b = ids[i], ids[j]
                         hit = found.get(tuple(sorted((a, b))))
                         pairs.append(RiskPair(
                             drug_a=name_of[a], drug_b=name_of[b],
-                            level=(hit or {}).get("level"),
-                            level_label=LEVEL_LABEL[(hit or {}).get("level")],
                             source=(hit or {}).get("source"),
-                            # ⚠️ 措辞从「图谱中无记录」改成「图谱未收录」，
-                            #    并加一句 risk_hint。原来的说法 + 绿色标签
-                            #    会被读成「可以一起吃」——而"没查到"和"没有"
-                            #    在这里根本分不开（全图只有 15 万条 DDInter 边）。
-                            note="" if hit else "图谱未收录这对组合的相互作用",
-                            risk_hint=(
-                                "图谱有收录，但严重程度未知；请勿据此认为安全，"
-                                "请咨询医生或药师。"
-                                if hit and hit.get("level") in (None, "", "Unknown")
-                                else "" if hit else
-                                "图谱未收录 ≠ 可以同服。可能只是数据未覆盖，"
-                                "请以说明书与医生/药师判断为准。"
-                            )))
+                            **guidance(hit is not None, (hit or {}).get('level'),
+                                       covered=name_of[a] in covered and name_of[b] in covered)))
                 pairs.sort(key=lambda p: (LEVEL_ORDER[p.level], p.drug_a))
 
                 # ── 人群禁忌 ──
@@ -451,9 +433,7 @@ def check_risk(user: AppUser = Depends(get_current_user),
             population_edges_high=pop_high,
             population_edges_used=len(pop_hits),
             confidence_filter="high",
-            note=("人群禁忌只统计 `confidence='high'` 的边：L4 抽出的禁忌边实测约 33% 假阳性，"
-                  f"而这类边全图只有 {pop_total} 条（其中 high {pop_high} 条）。"
-                  "「没查到不等于没有」——覆盖不足时请以说明书与医生判断为准。"),
+            note='仅核对已设置标签对应的高置信度禁忌记录。未查到记录不代表没有禁忌，请核对药品说明书。',
         ),
         population_tags=tags,
         allergy_history=allergies,

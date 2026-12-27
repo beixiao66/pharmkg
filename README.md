@@ -458,6 +458,19 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 
 > ⚠️ **许可证合规**：DDInter 为非商业（NC）+ 相同方式共享（SA）。本项目属学术非商业用途，但若公开分发衍生图谱须采用同协议。**DrugBank 禁止再分发，不入库。**
 
+## 用药风险提示
+
+智能问答、用药查询和药箱共用 `backend/app/interaction_guidance.py`。联用查询按当前图谱返回 `interaction_status`，请勿仅根据结果条数判断能否同服。
+
+| 状态 | 含义 |
+|---|---|
+| `graded` | 已查到组合记录，严重程度有分级。分级不是个人用药建议。 |
+| `unknown_severity` | 已查到组合记录，但没有明确的严重程度分级。 |
+| `no_record` | 两种药分别有相互作用数据，但未查到这一组合的记录。 |
+| `insufficient_data` | 至少一种药缺少相互作用数据，暂无法评估。 |
+
+后两种状态都不能确认可以同服。澄清、查询失败和未识别药名不返回上述结论；空证据不显示核对通过。看板将人群和过敏禁忌单独列出，不计入高风险药对。历史回答保留原文，重新提问可查看新提示。
+
 ## 智能问答：领域边界与演示
 
 仅支持药品信息、相互作用、适应症、疾病用药、禁忌五类咨询。混合任务整轮拒答，提示用户单独提问。医药意图明确但药名无法识别时，返回「无实体」，不把缺少数据解释成没有风险。
@@ -510,8 +523,8 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 | `backend/scripts/l6_selftest.py` | 药箱与风险：加删药、两两分级、人群禁忌、覆盖率口径 |
 | `backend/scripts/query_selftest.py` | 查询三接口：药名前缀、疾病查药、两药相互作用 |
 | `backend/scripts/graph_selftest.py` | 图谱浏览：实体检索、邻域子图、最短路径（含超时分支） |
-| `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、药名候选确认、多轮、多药追问、证据与候选恢复（58 项） |
-| `backend/scripts/dialogue_context_selftest.py` | 多轮联用追问：简称分组、多种药不猜、仅两种才补全、上下文边界与改写防编造（16 项，离线） |
+| `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、药名候选确认、联用数据不足、证据与候选恢复（59 项） |
+| `backend/scripts/dialogue_context_selftest.py` | 简称分组、上下文边界、联用风险提示与证据异常（20 项，离线） |
 | `backend/scripts/consultation_selftest.py` | 医生问诊：参与者隔离、并发接诊、未读游标、实时事件与鉴权（54 项） |
 | `backend/scripts/medication_selftest.py` | 个人服药记录：本人药箱校验、时间与长度校验、区间分页、跨用户隔离、历史快照（33 项） |
 | `backend/scripts/quality_selftest.py` | 质量接口与看板数据（15/15） |
