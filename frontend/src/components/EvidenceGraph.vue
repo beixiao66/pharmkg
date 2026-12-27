@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import G6 from '@antv/g6'
 import { typeLabel } from '../labels'
+import { ingredientPath } from '../ingredientPath'
 
 // ⚠️ 这里钉的是 **G6 v4**（package.json 里 ^4.8）。v5 的 API 完全不同。
 //
@@ -31,6 +32,7 @@ const props = defineProps({
 })
 
 const box = ref(null)
+const path = computed(() => props.maxNodes >= 4 ? ingredientPath(props.graph || {}) : null)
 const note = ref('')
 const summary = ref('')
 const canvasH = ref(340)
@@ -266,7 +268,7 @@ async function draw() {
   //    下界从 400 降到 260：问答页的证据栏只有 340px 宽，
   //    卡在 400 会让画布撑破容器、右侧被裁掉一截。
   const measured = el.clientWidth || 0
-  const W = Math.max(260, measured)
+  const W = measured || 260
   const compact = W < NARROW_W || rawNodes.length > COMPACT_NODES
 
   //: 节点宽度要在量到画布宽度之后再算——窄容器要用更小的截断与上限，
@@ -410,13 +412,46 @@ const legend = computed(() => {
   }))
 })
 
-onMounted(draw)
+let observer
+let lastWidth = 0
+onMounted(() => {
+  observer = new ResizeObserver(([entry]) => {
+    const width = entry.target.clientWidth
+    if (width && width !== lastWidth && entry.target === box.value) {
+      lastWidth = width
+      draw()
+    }
+  })
+  if (box.value) {
+    lastWidth = box.value.clientWidth
+    observer.observe(box.value)
+  }
+  draw()
+})
+watch(box, (element) => {
+  observer?.disconnect()
+  if (element) {
+    lastWidth = element.clientWidth
+    observer?.observe(element)
+  }
+})
 watch(() => props.graph, draw, { deep: true })
-onBeforeUnmount(() => { if (graph) graph.destroy() })
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  if (graph) graph.destroy()
+})
 </script>
 
 <template>
-  <div class="evi">
+  <div v-if="path" class="evi evi__path" data-test="evidence-graph" role="group" aria-label="有效成分匹配路径">
+    <div v-for="branch in path.branches" :key="branch.drug" class="evi__branch">
+      <strong>{{ branch.drug }}</strong>
+      <span class="evi__link">{{ branch.link }}</span>
+      <div class="evi__ingredient">{{ branch.ingredient }}<small v-if="branch.code">{{ branch.code }}</small></div>
+    </div>
+    <div class="evi__relation">{{ path.relation }}</div>
+  </div>
+  <div v-else class="evi">
     <p v-if="summary" class="evi__sum" data-test="graph-summary">{{ summary }}</p>
     <div v-if="!nothing" ref="box" class="evi__canvas" data-test="evidence-graph"
          :style="{ height: canvasH + 'px' }" />
@@ -438,6 +473,52 @@ onBeforeUnmount(() => { if (graph) graph.destroy() })
 </template>
 
 <style scoped>
+.evi { min-width: 0; }
+.evi__path {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid var(--ph-line);
+  border-radius: 6px;
+  padding: 12px 8px;
+  gap: 0 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.evi__branch {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  min-width: 0;
+}
+.evi__branch strong, .evi__ingredient {
+  display: grid;
+  align-content: center;
+  padding: 7px 4px;
+  border: 1px solid #476888;
+  background: #edf3fa;
+  border-radius: 5px;
+  color: #193a5c;
+}
+.evi__ingredient { border-color: #78968e; background: #eff6f4; color: #244e46; }
+.evi__ingredient small { font-size: 11px; }
+.evi__link { color: var(--ph-ink-2); padding: 6px 0; }
+.evi__link::after { content: ' ↓'; }
+.evi__relation {
+  grid-column: 1 / -1;
+  position: relative;
+  padding-top: 20px;
+  color: var(--ph-ink-2);
+}
+.evi__relation::before {
+  content: '';
+  position: absolute;
+  inset: 0 calc(25% - 3px) auto;
+  height: 14px;
+  border: solid #78968e;
+  border-width: 0 1px 1px;
+}
 .evi__sum {
   margin: 0 0 6px;
   font-size: 12px;
