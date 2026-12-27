@@ -263,6 +263,21 @@ def main() -> int:
         check("移除后 2 个药 → 1 对", len(r.json()["pairs"]) == 1,
               f"{len(r.json()['pairs'])} 对")
 
+        for name in ('阿司匹林肠溶片', '硫酸氢氯吡格雷片', '阿司匹林片', '骨肽片'):
+            added = client.post('/medicine-box', json={'drug_id': f'drug:{name}'}, headers=hb)
+            check(f'账号 B 添加 {name}', added.status_code == 201)
+        results = client.get('/medicine-box/risk', headers=hb).json()['pairs']
+        check('药箱按成分匹配并保留原药名', len(results) == 6 and any(
+            {pair['drug_a'], pair['drug_b']} == {'阿司匹林肠溶片', '硫酸氢氯吡格雷片'}
+            and pair['match_method'] == 'ingredient' and pair['level'] == 'Moderate'
+            and {item['id'] for item in pair['ingredients']} == {'DDInter20', 'DDInter413'}
+            for pair in results))
+        check('重复成分不虚构风险等级', sum(pair['interaction_status'] == 'same_ingredient'
+              and pair['level'] is None for pair in results) == 1)
+        check('成分覆盖时只点名缺数据的药', sum(pair['missing_drugs'] == ['骨肽片'] for pair in results) == 3)
+        check('账号 B 的成分记录不进入账号 A 药箱',
+              client.get('/medicine-box/risk', headers=ha).json()['pairs'] == r.json()['pairs'])
+
     finally:
         print("\n── 清理 ──")
         with SessionLocal() as db:

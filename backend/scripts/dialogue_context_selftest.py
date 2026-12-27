@@ -76,7 +76,7 @@ def main():
 
     class BrokenEvidence:
         def run(self, query, **params):
-            if 'e0' in params:
+            if 'pairs' in params:
                 raise RuntimeError('mock evidence error')
             return []
 

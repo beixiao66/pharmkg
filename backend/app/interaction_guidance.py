@@ -13,14 +13,6 @@ LEVEL_INFO = {
 }
 
 
-def covered_names(session, names):
-    rows = session.run(
-        'MATCH (drug:Drug) WHERE drug.name IN $names '
-        'AND EXISTS { MATCH (drug)-[:INTERACTS_WITH]-(:Drug) } '
-        'RETURN DISTINCT drug.name AS name', names=list(names))
-    return {row['name'] for row in rows}
-
-
 def guidance(found, level=None, *, missing=()):
     if found:
         level = level if level in LEVEL_INFO else 'Unknown'

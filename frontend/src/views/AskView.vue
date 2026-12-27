@@ -283,7 +283,7 @@ const eviFacts = computed(() => {
   const nodes = ev.nodes || []
   const edges = ev.edges || []
   const lv = levelOf(t || {})
-  const src = edges.map((e) => (e.props || {}).source).filter(Boolean)[0] || ''
+  const src = ev.interaction ? ev.interaction.source : edges.find((edge) => edge.props?.source)?.props.source
   return {
     nodes: nodes.length,
     edges: edges.length,
@@ -451,6 +451,8 @@ const faithfulText = computed(() => {
           </div>
 
           <p class="ask__eviLabel">实际执行的 CYPHER</p>
+          <p v-if="evi.t.meta.evidence?.interaction?.match_method === 'direct'">匹配依据：药品节点直接记录</p>
+          <p v-if="evi.t.meta.evidence?.params?.pairs">查询参数：{{ JSON.stringify(evi.t.meta.evidence.params) }}</p>
           <pre class="ask__code" data-test="cypher">{{ evi.t.meta.cypher || '（未生成）' }}</pre>
 
           <!-- ⚠️ 恢复出来的轮次**没有** rows_preview（未入库）。宁可明说"没保存"，

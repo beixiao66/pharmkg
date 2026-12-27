@@ -162,14 +162,32 @@ const graph = computed(() => {
   if (!risk.value) return { nodes: [], edges: [] }
   const nodes = new Map()
   const edges = []
+  const links = new Set()
   for (const b of box.value) nodes.set(b.drug_id, { id: b.drug_id, label: b.drug_name, type: 'Drug' })
+  const drugs = new Map([...nodes.values()].map((drug) => [drug.label, drug]))
   for (const p of risk.value.pairs) {
+    if (p.match_method === 'ingredient' && p.ingredients?.length === 2) {
+      const [left, right] = p.ingredients
+      for (const [name, ingredient] of [[p.drug_a, left], [p.drug_b, right]]) {
+        const drug = drugs.get(name)
+        if (!drug || links.has(drug.id)) continue
+        nodes.set(ingredient.id, { id: ingredient.id, label: ingredient.name, type: 'Ingredient' })
+        edges.push({ source: drug.id, target: ingredient.id, label: '含有成分', directed: true })
+        links.add(drug.id)
+      }
+      const key = [left.id, right.id].sort().join(':')
+      if (p.level && nodes.has(left.id) && nodes.has(right.id) && !links.has(key)) {
+        edges.push({ source: left.id, target: right.id, label: levelLabel(p.level), directed: false })
+        links.add(key)
+      }
+      continue
+    }
     if (!p.level) continue
-    const a = [...nodes.values()].find((n) => n.label === p.drug_a)
-    const b = [...nodes.values()].find((n) => n.label === p.drug_b)
-    if (a && b) // 边标签要翻成人话：图里存的是 Major/Moderate/Unknown 这些英文枚举，
+    const first = drugs.get(p.drug_a)
+    const second = drugs.get(p.drug_b)
+    if (first && second)
         // 直接画出来会让界面上同时出现「高风险」和「Major」两种说法。
-        edges.push({ source: a.id, target: b.id, label: levelLabel(p.level) || '相互作用',
+        edges.push({ source: first.id, target: second.id, label: levelLabel(p.level) || '相互作用',
                      directed: false })
   }
   for (const h of risk.value.population) {
@@ -290,7 +308,7 @@ const graph = computed(() => {
               <b>{{ summary.moderate }}</b><span>中等风险</span>
             </div>
             <div class="mb-sum__i">
-              <b>{{ summary.none }}</b><span>暂无组合记录或数据不足</span>
+              <b>{{ summary.none }}</b><span>未分级或成分重复</span>
             </div>
           </div>
         <RiskCard :risk="risk" />

@@ -31,7 +31,7 @@ const hasAnyTag = computed(() =>
         <span v-else class="ph-stamp ph-stamp--muted" data-test="no-record">{{ p.level_label }}</span>
         <span v-if="p.source" class="rk__src">{{ p.source }}</span>
       </div>
-      <p class="rk__hint" data-test="risk-hint">{{ p.note }}{{ p.risk_hint }}</p>
+      <p class="rk__hint" data-test="risk-hint"><span v-if="p.match_method === 'direct'">药品节点直接记录。</span>{{ p.note }}{{ p.risk_hint }}</p>
     </div>
 
     <!-- ② 人群与过敏史 ------------------------------------------------ -->
@@ -62,7 +62,7 @@ const hasAnyTag = computed(() =>
     <dl v-if="risk.coverage.box_size" class="rk__cov">
       <div><dt>药箱药数</dt><dd>{{ risk.coverage.box_size }}</dd></div>
       <div><dt>检查的药对</dt><dd>{{ risk.coverage.pairs_checked }}</dd></div>
-      <div><dt>全库相互作用记录</dt><dd>{{ risk.coverage.interaction_edges_total.toLocaleString() }}</dd></div>
+      <div><dt>药品节点直接记录</dt><dd>{{ risk.coverage.interaction_edges_total.toLocaleString() }}</dd></div>
       <div>
         <dt>全库人群禁忌记录</dt>
         <dd>{{ risk.coverage.population_edges_total }}

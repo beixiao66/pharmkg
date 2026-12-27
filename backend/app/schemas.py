@@ -219,7 +219,13 @@ class MedicineBoxItem(OrmResponse):
     added_at: datetime
 
 
-class RiskPair(BaseModel):
+class MatchBasis(BaseModel):
+    match_method: str
+    ingredients: list[dict[str, str]]
+    levels: list[str]
+
+
+class RiskPair(MatchBasis):
     missing_drugs: list[str]
     interaction_status: str
     drug_a: str
@@ -359,7 +365,7 @@ class DiseaseDrugs(BaseModel):
     disclaimer: str
 
 
-class InteractionLookup(BaseModel):
+class InteractionLookup(MatchBasis):
     """两两相互作用直查。
 
     ⚠️ `found=False` 时**必须**同时给 `risk_hint`——

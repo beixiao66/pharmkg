@@ -172,6 +172,15 @@ def main() -> int:
               and "尚未查询" in (ambiguous.get("answer") or ""))
 
         print("\n── 药名简称歧义：分组候选与确认 ──")
+        for question, expected in [('阿司匹林肠溶片 + 硫酸氢氯吡格雷片', 'Moderate'),
+                                   ('华法林钠片 + 阿司匹林肠溶片', 'Major'),
+                                   ('硫酸氢氯吡格雷片 + 奥美拉唑肠溶胶囊', 'Major')]:
+            response = client.post('/ask', headers=h, json={'question': question}).json()
+            evidence = response.get('evidence') or {}
+            check(f'成分路径：{question}', evidence.get('interaction', {}).get('level') == expected
+                  and len(evidence['nodes']) == 4 and len(evidence['edges']) == 3
+                  and '按有效成分匹配' in response['answer'] and response['row_count'] == 1
+                  and response['evidence_consistent'] and response['faithful'], str(response.get('answer')))
         mixed = client.post('/ask', headers=h, json={'question': '卡维地洛片和骨肽片能一起吃吗？'}).json()
         check('单药无覆盖：只点名缺数据的药物',
               mixed.get('interaction_status') == 'insufficient_data'

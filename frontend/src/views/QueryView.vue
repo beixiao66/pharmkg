@@ -203,7 +203,8 @@ function stampCls(lv) {
             {{ inter.level_label }}
           </span>
         </div>
-        <div v-if="inter.note" style="color:#909399;font-size:12px">
+        <div v-if="inter.match_method === 'direct'" class="ph-muted">匹配依据：药品节点直接记录</div>
+        <div v-if="inter.note" class="ph-hint">
           {{ inter.note }}
         </div>
         <el-alert v-if="inter.risk_hint" type="warning" :closable="false"

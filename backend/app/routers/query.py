@@ -27,8 +27,8 @@ from app.deps import get_current_user
 from app.models import AppUser
 #: 严重程度的中文标签与排序、免责声明、DDInter 署名——与药箱**共用一份**，
 #: 避免两个地方各写一套然后慢慢漂移。
-from app.interaction_guidance import (DDINTER_ATTRIBUTION, DISEASE_NOTICE, DISCLAIMER,
-                                      covered_names, guidance)
+from app.interaction_guidance import DDINTER_ATTRIBUTION, DISEASE_NOTICE, DISCLAIMER
+from app.interaction_lookup import lookup_pairs
 from app.schemas import (DiseaseDrugs, DiseaseHit, InteractionLookup)
 
 router = APIRouter(prefix="/query", tags=["医药查询"])
@@ -125,17 +125,10 @@ def interaction(drug_a: str = Query(min_length=1, max_length=64),
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail=f"暂未识别「{'、'.join(miss)}」，请核对完整药名和剂型。")
-            row = s.run(
-                "MATCH (a:Drug {name: $a})-[r:INTERACTS_WITH]-(b:Drug {name: $b}) "
-                "RETURN r.level AS lv, r.source AS src LIMIT 1",
-                a=drug_a, b=drug_b).single()
-            pair = [drug_a, drug_b]
-            covered = pair if row else covered_names(s, pair)
+            pair = (drug_a, drug_b)
+            result = lookup_pairs(s, [pair])[pair]
         return InteractionLookup(
-            drug_a=drug_a, drug_b=drug_b, found=row is not None,
-            source=row['src'] if row else None,
-            **guidance(row is not None, row['lv'] if row else None,
-                       missing=[name for name in pair if name not in covered]),
+            drug_a=drug_a, drug_b=drug_b, found=bool(result['levels']), **result,
             disclaimer=DISCLAIMER, attribution=DDINTER_ATTRIBUTION,
             coverage_note='仅查询本系统收录的 DDInter 记录，数据不包含相互作用机制或个体化用药方案。')
     finally:

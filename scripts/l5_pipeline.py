@@ -318,21 +318,27 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
         return out
 
     # ── ③ Text2Cypher ───────────────────────────────────────────
-    resp = client.chat.completions.create(
-        model=st.llm_model, temperature=0, max_tokens=MAX_TOKENS,
-        messages=build_messages(out["rewritten"], out["intent"], ents, fewshot))
-    cypher = extract_cypher(resp.choices[0].message.content or "")
-    ok, why = validate_cypher(cypher)
-    out["cypher"] = cypher
-    if not ok:
-        out["step"] = f"白名单未过"
-        out["answer"] = '未能生成可执行的查询，请换一种说法再试。'
-        return out
-    say(f"      ③ Cypher → {cypher[:90]}")
+    is_pair = out['intent'] == '相互作用'
+    if not is_pair:
+        resp = client.chat.completions.create(
+            model=st.llm_model, temperature=0, max_tokens=MAX_TOKENS,
+            messages=build_messages(out["rewritten"], out["intent"], ents, fewshot))
+        cypher = extract_cypher(resp.choices[0].message.content or "")
+        ok, why = validate_cypher(cypher)
+        out["cypher"] = cypher
+        if not ok:
+            out["step"] = "白名单未过"
+            out["answer"] = '未能生成可执行的查询，请换一种说法再试。'
+            return out
+        say(f"      ③ Cypher → {cypher[:90]}")
 
     # ── ④ 执行 ──────────────────────────────────────────────────
     try:
-        rows = [norm_row(r) for r in session.run(cypher, timeout=10.0)]
+        if is_pair:
+            out['cypher'], ev = evidence_cypher(out['intent'], ents, session)
+            rows = ev['rows']
+        else:
+            rows = [norm_row(r) for r in session.run(cypher, timeout=10.0)]
     except Exception as exc:  # noqa: BLE001
         out["step"] = "执行失败"
         out["answer"] = QUERY_FAILED
@@ -346,7 +352,8 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
 
     # ── ⑤ 证据子图 + 回答 ───────────────────────────────────────
     try:
-        _cy, ev = evidence_cypher(out["intent"], ents, session)
+        if not is_pair:
+            _cy, ev = evidence_cypher(out["intent"], ents, session)
     except Exception as exc:
         log(f'证据查询失败：{type(exc).__name__}')
         ev = {'error': type(exc).__name__}
@@ -373,7 +380,7 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     out["evidence_consistent"] = not stray
     out["stray"] = sorted(stray)[:5]
 
-    if answer_method == "template":
+    if is_pair or answer_method == "template":
         out["answer"] = pinyin_note + template_answer(out["intent"], ents, ev)
     else:
         from l5_answer import llm_answer

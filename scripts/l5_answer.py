@@ -58,7 +58,8 @@ QUESTIONS_FILE = REPO_ROOT / "data" / "eval" / "l5_questions.csv"
 OUT_FILE = REPO_ROOT / "data" / "eval" / "l5_answers.json"
 
 from app.interaction_guidance import (DISEASE_NOTICE, DISCLAIMER, LEVEL_INFO,
-                                      QUERY_FAILED, covered_names, guidance)
+                                      QUERY_FAILED, guidance)
+from app.interaction_lookup import pair_evidence
 
 #: 列出实体名时最多写几个，其余用「等 N 个」带过。
 #:
@@ -105,8 +106,7 @@ def evidence_cypher(intent: str, entities: list[str], session) -> tuple[str, dic
 
     if intent == "相互作用":
         if e1:
-            cy = ("MATCH (a:Drug {name: $e0})-[r:INTERACTS_WITH]-(b:Drug {name: $e1}) "
-                  "RETURN a, r, b")
+            return pair_evidence(session, entities)
         else:
             cy = ("MATCH (a:Drug {name: $e0})-[r:INTERACTS_WITH]-(b:Drug) "
                   "RETURN a, r, b")
@@ -191,11 +191,6 @@ def evidence_cypher(intent: str, entities: list[str], session) -> tuple[str, dic
 
     evidence = {"nodes": list(nodes.values()), "edges": list(edges.values()),
                 "cypher": cy, "rows": rows}
-    if intent == '相互作用' and e1:
-        level = evidence['edges'][0]['props'].get('level') if edges else None
-        covered = entities if edges else covered_names(session, entities)
-        evidence['interaction'] = guidance(bool(edges), level,
-                                           missing=[name for name in entities if name not in covered])
     return cy, evidence
 
 

@@ -39,7 +39,9 @@ from app.db import get_db
 from app.deps import get_current_user
 from app.drug_aliases import match_alias
 from app.models import AppUser, MedicineBox
-from app.interaction_guidance import DDINTER_ATTRIBUTION, DISCLAIMER, covered_names, guidance
+from app.interaction_guidance import DDINTER_ATTRIBUTION, DISCLAIMER
+from app.interaction_lookup import lookup_pairs
+from itertools import combinations
 from app.schemas import (DrugHit, DrugSearchResult, MedicineBoxCreate,
                          MedicineBoxItem, MedicineBoxRisk,
                          PopulationTagsUpdate, RiskCoverage, RiskPair,
@@ -368,28 +370,13 @@ def check_risk(user: AppUser = Depends(get_current_user),
         try:
             with drv.session() as s:
                 # ── 两两相互作用：一次取回所有相关边，Python 侧配对 ──
-                found: dict[tuple[str, str], dict] = {}
-                for r in s.run(
-                        "MATCH (a:Drug)-[e:INTERACTS_WITH]-(b:Drug) "
-                        "WHERE a.id IN $ids AND b.id IN $ids "
-                        "RETURN a.id AS a, b.id AS b, e.level AS lv, "
-                        "e.source AS src", ids=ids):
-                    key = tuple(sorted((r["a"], r["b"])))
-                    found[key] = {"level": r["lv"], "source": r["src"]}
+                results = lookup_pairs(s, list(combinations(name_of.values(), 2)))
                 coverage_edges = s.run(
                     "MATCH ()-[r:INTERACTS_WITH]->() RETURN count(r) AS c"
                 ).single()["c"]
 
-                covered = covered_names(s, name_of.values()) if len(ids) > 1 else set()
-                for i in range(len(ids)):
-                    for j in range(i + 1, len(ids)):
-                        a, b = ids[i], ids[j]
-                        hit = found.get(tuple(sorted((a, b))))
-                        pairs.append(RiskPair(
-                            drug_a=name_of[a], drug_b=name_of[b],
-                            source=(hit or {}).get("source"),
-                            **guidance(hit is not None, (hit or {}).get('level'),
-                                       missing=[name_of[key] for key in (a, b) if name_of[key] not in covered])))
+                for (first, second), result in results.items():
+                    pairs.append(RiskPair(drug_a=first, drug_b=second, **result))
                 pairs.sort(key=lambda p: (LEVEL_ORDER[p.level], p.drug_a))
 
                 # ── 人群禁忌 ──

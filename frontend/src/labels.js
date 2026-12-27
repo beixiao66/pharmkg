@@ -12,6 +12,9 @@ const TYPE_LABEL = {
   // ⚠️ 第一版**一个都没收录**，于是界面上显示 `Disease` / `Symptom` / `Food`。
   //    实体标签也是"给开发者看的英文名"，同样必须翻。
   Drug: '药物',
+  Ingredient: '有效成分',
+  HAS_INGREDIENT: '含有成分',
+  INGREDIENT_DDI: '成分相互作用',
   Disease: '疾病',
   Symptom: '症状',
   Population: '人群',
@@ -79,6 +82,7 @@ export function levelLabel(lv) {
  */
 const UNDIRECTED = new Set([
   'INTERACTS_WITH',     // 药物相互作用：对称
+  'INGREDIENT_DDI',
   'HAS_SYMPTOM',        // 病 - 症状：关联
   'ACCOMPANY_DISEASE',  // 伴随疾病：对称
   'SameAs',             // 别名：对称

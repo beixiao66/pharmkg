@@ -210,7 +210,7 @@ onMounted(() => {
         <b>{{ risk ? summary.moderate : '—' }}</b><span>中等风险联用组合</span>
       </el-card>
       <el-card shadow="never">
-        <b>{{ risk ? summary.unrecorded : '—' }}</b><span>暂无组合记录或数据不足</span>
+        <b>{{ risk ? summary.unrecorded : '—' }}</b><span>未分级或成分重复</span>
       </el-card>
       <el-card shadow="never">
         <b>{{ todayCount ?? '—' }}</b><span>今日已记录服药</span>

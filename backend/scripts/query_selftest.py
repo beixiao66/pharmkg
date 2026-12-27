@@ -123,6 +123,14 @@ def main() -> int:
         check("**说明批量文件没有机制/处理建议/替代用药**",
               "机制" in (i.get("coverage_note") or ""))
 
+        check('原有记录优先', i.get('match_method') == 'direct' and not i['ingredients'])
+        for other, expected in [('硫酸氢氯吡格雷片', 'Moderate'), ('阿司匹林片', None)]:
+            result = client.get('/query/interaction', headers=h, params={
+                'drug_a': other, 'drug_b': '阿司匹林肠溶片'}).json()
+            check(f'成分匹配：{other}', result.get('match_method') == 'ingredient'
+                  and result['found'] == bool(expected) and result['level'] == expected
+                  and (expected or result['interaction_status'] == 'same_ingredient'), str(result))
+
         print("\n── 两两相互作用：未收录 ──")
         r = client.get("/query/interaction",
                        params={"drug_a": "卡维地洛片", "drug_b": "骨肽片"},
