@@ -4,6 +4,7 @@ import { ElMessage } from 'element-plus'
 import api, { humanizeError } from '../api'
 import { isDirected, levelLabel, typeLabel } from '../labels'
 import EvidenceGraph from '../components/EvidenceGraph.vue'
+import DrugChoices from '../components/DrugChoices.vue'
 import { buildHistory } from '../askContext'
 
 //: 一轮一个对象：{question, answer, meta}
@@ -60,6 +61,8 @@ async function refreshConversations() {
  *     宁可少显示，也不要在刷新后编造它们。
  */
 async function loadConversation(id) {
+  busy.value = true
+  turns.value = []
   convId.value = id
   pinned.value = null
   candidatePick.value = { turn: -1, names: [] }
@@ -80,6 +83,7 @@ async function loadConversation(id) {
         last.answer = m.content
         last.meta = {
           rewritten: m.rewritten_query || '',
+          ...(m.clarification ? { ...m.clarification, step: '澄清' } : {}),
           cypher: m.cypher,
           evidence: m.evidence,
           restored: true,     // 标记"这是从库里恢复的"，模板据此少显示几个标签
@@ -94,10 +98,13 @@ async function loadConversation(id) {
   } catch (e) {
     ElMessage.error('加载会话历史失败：' + humanizeError(e))
     turns.value = []
+  } finally {
+    busy.value = false
   }
 }
 
 async function newConversation() {
+  busy.value = true
   try {
     const { data } = await api.post('/conversations', { title: '' })
     convId.value = data.id
@@ -107,13 +114,17 @@ async function newConversation() {
     await refreshConversations()
   } catch (e) {
     ElMessage.error('新建会话失败：' + humanizeError(e))
+  } finally {
+    busy.value = false
   }
 }
 
 onMounted(async () => {
+  busy.value = true
   await refreshConversations()
   // 默认打开最近一个会话——用户刷新页面最想要的就是"接着刚才继续"
   if (convs.value.length) await loadConversation(convs.value[0].id)
+  busy.value = false
 })
 
 /** 落库一轮对话（失败不影响已算出的答案）。 */
@@ -129,6 +140,10 @@ async function persist(text, data) {
       role: 'assistant', content: data.answer,
       rewritten_query: data.rewritten, cypher: data.cypher,
       evidence: data.evidence,
+      clarification: data.step === '澄清' ? {
+        intent: data.intent, entities: data.entities, drug_groups: data.drug_groups || [],
+        drug_candidates: data.drug_candidates || [],
+      } : null,
     })
     await refreshConversations()
   } catch {
@@ -136,7 +151,7 @@ async function persist(text, data) {
   }
 }
 
-async function askQuestion(raw) {
+async function askQuestion(raw, confirmed = false) {
   const text = String(raw || '').trim()
   if (!text || busy.value) return
   candidatePick.value = { turn: -1, names: [] }
@@ -145,7 +160,7 @@ async function askQuestion(raw) {
     // ⚠️ 这里**不用**捕获后静默——`/ask` 可能因为 LLM 未配置(503)、索引未建、
     //    查询失败(500) 而报错，用户必须看到原因，否则就是"点了没反应"。
     const { data } = await api.post('/ask', {
-      question: text, history: history.value,
+      question: text, history: confirmed ? [] : history.value,
     })
     turns.value.push({ question: text, answer: data.answer, meta: data })
     if (q.value.trim() === text) q.value = ''
@@ -180,7 +195,7 @@ function queryPickedPair(index) {
   if (candidatePick.value.turn !== index || candidatePick.value.names.length !== 2) return
   const [first, second] = candidatePick.value.names
   candidatePick.value = { turn: -1, names: [] }
-  askQuestion(`${first}和${second}能一起吃吗？`)
+  askQuestion(`${first}和${second}能一起吃吗？`, true)
 }
 
 /** 把 `/ask` 返回的证据（原始图结构）适配成 EvidenceGraph 要的形状。
@@ -301,12 +316,12 @@ const faithfulText = computed(() => {
       <div class="ph-page__aside ask__convs">
         <el-select v-model="convId" size="small" placeholder="最近会话"
                    class="ask__convSel" data-test="conv-select"
-                   @change="loadConversation">
+                   :disabled="busy" @change="loadConversation">
           <el-option v-for="c in convs" :key="c.id" :value="c.id"
                      :label="`${c.title || '会话 ' + c.id}（${c.message_count}）`" />
         </el-select>
         <el-button size="small" plain data-test="new-conv"
-                   @click="newConversation">新对话</el-button>
+                   :disabled="busy" @click="newConversation">新对话</el-button>
       </div>
     </header>
 
@@ -326,7 +341,7 @@ const faithfulText = computed(() => {
           </div>
         </div>
 
-        <div v-for="(t, i) in turns" :key="i" class="ask__turn" :data-test="`turn-${i}`">
+        <div v-for="(t, i) in turns" :key="`${convId}-${i}`" class="ask__turn" :data-test="`turn-${i}`">
           <div class="ask__q"><span>{{ t.question }}</span></div>
 
           <div class="ask__a" :class="{ 'is-pinned': eviIdx === i }">
@@ -344,6 +359,11 @@ const faithfulText = computed(() => {
             </div>
 
             <div class="ask__text" :data-test="`answer-${i}`">{{ t.answer || '…' }}</div>
+
+            <DrugChoices v-if="t.meta?.drug_groups?.length" :meta="t.meta" :busy="busy"
+                         @confirm="askQuestion($event, true)" />
+            <el-button v-else-if="t.meta?.restored && !t.meta.step && t.answer.includes('在图谱里对应多个条目')"
+                       :disabled="busy" size="small" @click="askQuestion(t.question, true)">重新获取候选药品</el-button>
 
             <div v-if="t.meta?.step === '澄清' && t.meta.drug_candidates?.length >= 2"
                  class="ask__candidates">
@@ -373,7 +393,8 @@ const faithfulText = computed(() => {
               改写为：{{ t.meta.rewritten }}
             </p>
 
-            <div v-if="t.meta && !t.meta.restored" class="ask__tags">
+            <p v-if="t.meta?.step === '澄清'" class="ph-hint">等待确认，尚未查询</p>
+            <div v-else-if="t.meta && !t.meta.restored" class="ask__tags">
               <span>意图 {{ t.meta.intent || '—' }}</span>
               <span v-for="e in t.meta.entities" :key="e">{{ e }}</span>
               <span data-test="row-count">命中 {{ t.meta.row_count }} 行</span>
@@ -383,7 +404,8 @@ const faithfulText = computed(() => {
               从历史记录恢复，意图与实体当时未保存
             </p>
 
-            <p v-if="t.meta && STEP_HINT[t.meta.step]" class="ph-hint ask__step">
+            <p v-if="t.meta && t.meta.step !== '澄清' && STEP_HINT[t.meta.step]"
+               class="ph-hint ask__step">
               {{ STEP_HINT[t.meta.step] }}
             </p>
           </div>
@@ -397,7 +419,8 @@ const faithfulText = computed(() => {
           <span class="ask__eviRound">{{ evi ? `第 ${evi.i + 1} 轮` : '尚无' }}</span>
         </div>
 
-        <p v-if="evi?.t.meta?.step === '领域拒答'" class="ask__eviEmpty" data-test="scope-refusal">
+        <p v-if="evi?.t.meta?.step === '澄清'" class="ask__eviEmpty">等待确认查询对象，尚未执行查询。</p>
+        <p v-else-if="evi?.t.meta?.step === '领域拒答'" class="ask__eviEmpty" data-test="scope-refusal">
           本轮未执行图谱查询，没有用药结论或证据。请单独提出用药问题。
         </p>
         <p v-else-if="evi?.t.meta?.restored && !evi.t.meta.cypher && !evi.t.meta.evidence"

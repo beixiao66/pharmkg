@@ -180,6 +180,23 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
                    answer=prompt + '\n\n尚未查询相互作用，请勿据此判断用药安全。', faithful=None)
         return out
 
+    def clarify_names(text, intent):
+        groups = []
+        fixed = []
+        allowed_labels = INTENT_LABELS[intent]
+        for start, end, piece, kind in scan(text, names, prefixes, max_len):
+            match = resolve(piece, kind, allowed_labels, names, prefixes, aliases=aliases)
+            if match['node'] and match['node'] in drug_names:
+                fixed.append(match['node'])
+            choices = [name for name in match.get('candidates', []) if name in drug_names]
+            if choices:
+                groups.append(dict(start=start, end=end, term=piece, options=choices))
+        if not groups:
+            return None
+        return dict(step='澄清', question=question, rewritten=text, intent=intent,
+                    entities=list(dict.fromkeys(fixed)), drug_groups=groups, faithful=None,
+                    answer='请对照药品包装，确认每个简称对应的完整药名和剂型。确认后再查询。')
+
     recent = last_exchange(history or []) if do_rewrite else []
     previous = recent[0][1] if recent else ''
     out['intent'] = (llm_intent(client, st.llm_model, question, previous_question=previous)
@@ -187,6 +204,15 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
     if out['intent'] == '其他':
         return refuse_out_of_scope()
     interaction = out['intent'] == '相互作用' or bool(COMBINE.search(question))
+    if load_state is not None:
+        state = load_state(session)
+        names, prefixes, aliases = state['names'], state['prefixes'], state['aliases']
+        drug_names = state['drug_names']
+        pinyin, max_len, fewshot = state['pinyin'], state['max_len'], state['fewshot']
+    if drug_names is not None:
+        pending = clarify_names(question, '相互作用' if interaction else out['intent'])
+        if pending:
+            return pending
     if recent and not interaction and not PAIR.search(question):
         resp = client.chat.completions.create(
             model=st.llm_model, temperature=0, max_tokens=200,
@@ -203,12 +229,6 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
 
     if out["intent"] == "其他":
         return refuse_out_of_scope()
-
-    if load_state is not None:
-        state = load_state(session)
-        names, prefixes, aliases = state['names'], state['prefixes'], state['aliases']
-        drug_names = state['drug_names']
-        pinyin, max_len, fewshot = state['pinyin'], state['max_len'], state['fewshot']
 
     def drugs_in(text):
         return mentions(text, names, prefixes, aliases, max_len,
@@ -253,7 +273,7 @@ def run_turn(session, client, st, question: str, *, intent_gold: str = "",
         out["step"] = "澄清"
         out["answer"] = (f"你说的「{ambiguities[0]}」在图谱里对应多个条目，"
                          f"请确认是哪一个，我再查。{DISCLAIMER}")
-        out["faithful"] = True
+        out["faithful"] = None
         return out
 
     # ── ②.5 拼音兜底：字形没认出来的**片段**，再按读音试一次 ─────────

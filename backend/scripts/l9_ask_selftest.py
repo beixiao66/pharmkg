@@ -171,6 +171,21 @@ def main() -> int:
               "多种药物" in (ambiguous.get("answer") or "")
               and "尚未查询" in (ambiguous.get("answer") or ""))
 
+        print("\n── 药名简称歧义：分组候选与确认 ──")
+        name_clarify = client.post("/ask", headers=h, json={"question": "氯沙坦 + 非布司他"}).json()
+        groups = name_clarify.get("drug_groups") or []
+        check("简称氯沙坦返回完整药品选项，不替用户选",
+              name_clarify.get("step") == "澄清" and name_clarify.get("intent") == "相互作用"
+              and name_clarify.get("entities") == ["非布司他"] and len(groups) == 1
+              and groups[0].get("term") == "氯沙坦"
+              and set(groups[0].get("options") or []) == {"氯沙坦钾片", "氯沙坦钾氢氯噻嗪片"}
+              and not name_clarify.get("cypher") and not name_clarify.get("evidence"), str(groups))
+        chosen_full = client.post("/ask", headers=h, json={"question": "氯沙坦钾片 + 非布司他"}).json()
+        check("用户确认完整药名后按所选药品查询",
+              chosen_full.get("step") != "澄清"
+              and set(chosen_full.get("entities") or []) == {"氯沙坦钾片", "非布司他"}
+              and bool(chosen_full.get("cypher")), str(chosen_full.get("entities")))
+
         selected = client.post("/ask", headers=h, json={
             "question": "双蚁祛湿通络胶囊和洛索洛芬钠胶囊能一起吃吗？",
             "history": [{"question": "这两种药能一起吃吗？", "answer": ambiguous.get("answer") or ""}],
@@ -282,6 +297,27 @@ def main() -> int:
         check("会话列表里能看到它，且 message_count = 2",
               bool(lst) and lst[0]["id"] == cid and lst[0]["message_count"] == 2,
               str([(x["id"], x["message_count"]) for x in lst[:2]]))
+
+        r = client.post("/conversations", headers=h, json={"title": "候选恢复"})
+        ccid = (r.json() or {}).get("id")
+        clarification = {
+            "intent": "相互作用", "entities": ["非布司他"],
+            "drug_groups": groups, "drug_candidates": [],
+        }
+        client.post(f"/conversations/{ccid}/messages", headers=h,
+                    json={"role": "user", "content": "氯沙坦 + 非布司他"})
+        r = client.post(f"/conversations/{ccid}/messages", headers=h,
+                        json={"role": "assistant", "content": name_clarify.get("answer") or "",
+                              "rewritten_query": name_clarify.get("rewritten"),
+                              "clarification": clarification})
+        saved = r.json() if r.status_code == 201 else {}
+        read_back = client.get(f"/conversations/{ccid}/messages", headers=h).json()
+        check("候选分组随会话保存且不混入图谱证据",
+              r.status_code == 201 and saved.get("clarification") == clarification
+              and saved.get("evidence") is None
+              and len(read_back) == 2
+              and read_back[1].get("clarification") == clarification
+              and not read_back[1].get("evidence"), str(read_back))
 
         # ── 回归：默认 limit 不得截断历史（这是用户真实遇到的 bug）──
         # `/conversations/{id}/messages` 曾默认 limit=6（=3 轮）。前端不带参数，

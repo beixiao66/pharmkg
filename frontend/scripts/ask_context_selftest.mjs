@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { buildHistory } from '../src/askContext.js'
+import { buildHistory, confirmedQuestion } from '../src/askContext.js'
 
 const valid = (question, answer) => ({ question, answer, meta: { step: 'ok' } })
 const refused = { question: '讲笑话', answer: '超出范围', meta: { step: '领域拒答' } }
@@ -23,3 +23,13 @@ assert.equal(
   buildHistory(Array.from({ length: 8 }, (_, i) => valid(`问${i}`, `答${i}`))).length,
   6, '上下文仍限制为最近 6 轮')
 console.log('PASS 问答上下文边界 4 项')
+const group = { start: 0, end: 3, term: '氯沙坦', options: ['氯沙坦钾片', '氯沙坦钾氢氯噻嗪片'] }
+assert.equal(confirmedQuestion('氯沙坦 + 非布司他', [group], ['氯沙坦钾片'], ['非布司他']),
+  '氯沙坦钾片 + 非布司他')
+assert.equal(confirmedQuestion('氯沙坦 + 非布司他', [group], [], ['非布司他']), '')
+assert.equal(confirmedQuestion('氯沙坦 + 非布司他', [group], ['不存在药'], ['非布司他']), '')
+const first = { start: 0, end: 3, term: '缬沙坦', options: ['缬沙坦片', '缬沙坦氨氯地平片'] }
+const second = { start: 6, end: 9, term: '氯沙坦', options: ['氯沙坦钾片', '氯沙坦钾氢氯噻嗪片'] }
+assert.equal(confirmedQuestion('缬沙坦 + 氯沙坦', [first, second],
+  ['缬沙坦氨氯地平片', '氯沙坦钾片']), '缬沙坦氨氯地平片 + 氯沙坦钾片')
+console.log('PASS 候选分组补全 4 项')

@@ -18,11 +18,14 @@ from l5_pipeline import run_turn  # noqa: E402
 PASSED = []
 FAILED = []
 DRUGS = ("骨肽片", "双蚁祛湿通络胶囊", "洛索洛芬钠胶囊", "洛索洛芬钠片",
-         "卡维地洛片", "依度沙班", "布洛芬")
+         "卡维地洛片", "依度沙班", "布洛芬", "氯沙坦钾片", "氯沙坦钾氢氯噻嗪片",
+         "非布司他", "缬沙坦片", "缬沙坦氨氯地平片")
 NAMES = set(DRUGS) | {"阿司匹林肠溶片", "阿司匹林片", "类风湿关节炎"}
 PREFIXES = {
     "卡维地洛": [("卡维地洛片", ("Drug",))],
     "阿司匹林": [("阿司匹林肠溶片", ("Drug",)), ("阿司匹林片", ("Drug",))],
+    "氯沙坦": [("氯沙坦钾片", ("Drug",)), ("氯沙坦钾氢氯噻嗪片", ("Drug",))],
+    "缬沙坦": [("缬沙坦片", ("Drug",)), ("缬沙坦氨氯地平片", ("Drug",))],
 }
 STATE = {
     "names": NAMES, "prefixes": PREFIXES, "aliases": {}, "pinyin": None,
@@ -61,6 +64,28 @@ def main():
             pass
     state = lambda _session: STATE
     print("多轮联用追问 · 药名歧义与上下文边界")
+    model = FakeModel(["相互作用"])
+    out = run_turn(NoQuery(), model, SETTINGS, "氯沙坦 + 非布司他",
+                   intent_method="llm", load_state=state)
+    check("简称匹配多个药品时返回单选分组并保留已识别药物",
+          out["step"] == "澄清" and out["intent"] == "相互作用"
+          and out["entities"] == ["非布司他"] and len(out["drug_groups"]) == 1
+          and out["drug_groups"][0]["term"] == "氯沙坦"
+          and set(out["drug_groups"][0]["options"]) == {"氯沙坦钾片", "氯沙坦钾氢氯噻嗪片"}
+          and out["rewritten"] == "氯沙坦 + 非布司他"
+          and not out.get("cypher") and len(model.calls) == 1, str(out.get("drug_groups")))
+    out = run_turn(NoQuery(), FakeModel(["相互作用"]), SETTINGS, "缬沙坦 + 氯沙坦",
+                   intent_method="llm", load_state=state)
+    check("两个简称都有歧义时分组给出全部候选",
+          out["step"] == "澄清" and len(out["drug_groups"]) == 2
+          and [group["term"] for group in out["drug_groups"]] == ["缬沙坦", "氯沙坦"]
+          and not out["entities"])
+    out = run_turn(NoQuery(), FakeModel(["禁忌"]), SETTINGS, "氯沙坦有哪些禁忌？",
+                   intent_method="llm", load_state=state)
+    check("非联用问题遇到简称歧义同样先确认药品",
+          out["step"] == "澄清" and out["intent"] == "禁忌"
+          and len(out["drug_groups"]) == 1 and not out.get("cypher"))
+
     question = "这两种药能一起吃吗？"
     history = [("user", "类风湿关节炎可以用哪些药？"),
                ("assistant", "可选用骨肽片、双蚁祛湿通络胶囊、洛索洛芬钠胶囊、洛索洛芬钠片。")]

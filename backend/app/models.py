@@ -111,6 +111,7 @@ class Message(Base):
     #: 反过来（属性叫 evidence_json）会让每个响应模型都要写别名。
     evidence: Mapped[dict | None] = mapped_column(
         "evidence_json", JSONB, nullable=True)
+    clarification: Mapped[dict | None] = mapped_column(JSONB(none_as_null=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False)
 

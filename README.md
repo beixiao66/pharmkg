@@ -466,6 +466,8 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 
 联用追问只使用**紧邻一轮**历史，并从当前句与紧邻上下文中按图谱索引提取经过 `Drug` 白名单核实的药名。只有恰好两种不同药物时才补全并查询；一种时追问另一种，多于两种或药名前缀有歧义时返回候选并暂停查询，不调用生成模型替用户挑药。前端把拒答、澄清、无实体等轮次作为上下文边界，并允许从澄清候选里选择两种药后重新查询。代词补全若引入上下文之外或不在当前句中的药名，会降级为澄清。
 
+药名简称或前缀命中多个药品时，接口按原问题片段返回 `drug_groups`（每个歧义药名一组完整候选）及已精确识别的药名，前端用单选按钮分组确认后替换原片段再查询。候选保存在消息的独立 `clarification` JSONB 字段中，不写入图谱证据，刷新或重登后可继续选择；右侧依据栏在等待确认时不显示查询命中数和忠实度。升级数据库执行 `alembic upgrade head`。
+
 | 演示问题 | 预期表现 |
 |---|---|
 | 卡维地洛和依度沙班能一起吃吗？ | 展示图谱中的相互作用等级和出处 |
@@ -508,8 +510,8 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 | `backend/scripts/l6_selftest.py` | 药箱与风险：加删药、两两分级、人群禁忌、覆盖率口径 |
 | `backend/scripts/query_selftest.py` | 查询三接口：药名前缀、疾病查药、两药相互作用 |
 | `backend/scripts/graph_selftest.py` | 图谱浏览：实体检索、邻域子图、最短路径（含超时分支） |
-| `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、澄清、多轮、多药追问与候选确认、证据落库（55 项） |
-| `backend/scripts/dialogue_context_selftest.py` | 多轮联用追问：多种药不猜、仅两种才补全、候选、上下文边界与改写防编造（13 项，离线） |
+| `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、药名候选确认、多轮、多药追问、证据与候选恢复（58 项） |
+| `backend/scripts/dialogue_context_selftest.py` | 多轮联用追问：简称分组、多种药不猜、仅两种才补全、上下文边界与改写防编造（16 项，离线） |
 | `backend/scripts/consultation_selftest.py` | 医生问诊：参与者隔离、并发接诊、未读游标、实时事件与鉴权（54 项） |
 | `backend/scripts/medication_selftest.py` | 个人服药记录：本人药箱校验、时间与长度校验、区间分页、跨用户隔离、历史快照（33 项） |
 | `backend/scripts/quality_selftest.py` | 质量接口与看板数据（15/15） |

@@ -114,7 +114,9 @@ def append_message(conv_id: int, body: MessageCreate,
 
     msg = Message(conversation_id=conv.id, role=body.role, content=body.content,
                   rewritten_query=body.rewritten_query, cypher=body.cypher,
-                  evidence=body.evidence)
+                  evidence=body.evidence,
+                  clarification=body.clarification.model_dump()
+                  if body.role == 'assistant' and body.clarification else None)
     db.add(msg)
 
     # 首条用户消息到达时补标题——放在这里而不是创建会话时，

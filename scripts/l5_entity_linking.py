@@ -241,6 +241,7 @@ def resolve(piece: str, kind: str, allowed: tuple[str, ...],
     #    §13.3 要的是**反问用户**，不是当作没事发生。这是实测踩出来的。
     if len(cands) >= 2:
         return {"status": "需澄清", "node": "",
+                "candidates": [name for name, labels in cands if 'Drug' in labels],
                 "note": f"{len(cands)} 个候选：" + "、".join(nm for nm, _ in cands[:5])}
     cands = [(nm, lbs) for nm, lbs in cands
              if len(piece) >= AUTOCOMPLETE_MIN_LEN

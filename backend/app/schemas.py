@@ -113,6 +113,20 @@ class ConversationResponse(OrmResponse):
     message_count: int = 0
 
 
+class DrugChoiceGroup(BaseModel):
+    term: str
+    start: int = Field(ge=0)
+    end: int = Field(gt=0)
+    options: list[str]
+
+
+class Clarification(BaseModel):
+    intent: str
+    entities: list[str]
+    drug_groups: list[DrugChoiceGroup]
+    drug_candidates: list[str]
+
+
 class MessageCreate(BaseModel):
     """写入一轮消息。
 
@@ -125,6 +139,7 @@ class MessageCreate(BaseModel):
     rewritten_query: str | None = None
     cypher: str | None = None
     evidence: dict[str, Any] | None = None
+    clarification: Clarification | None = None
 
 
 class MessageResponse(OrmResponse):
@@ -135,6 +150,7 @@ class MessageResponse(OrmResponse):
     rewritten_query: str | None
     cypher: str | None
     evidence: dict[str, Any] | None
+    clarification: Clarification | None = None
     created_at: datetime
 
 
@@ -311,6 +327,7 @@ class AskResponse(BaseModel):
     intent: str | None
     entities: list[str]
     drug_candidates: list[str] = Field(default_factory=list)
+    drug_groups: list[DrugChoiceGroup] = Field(default_factory=list)
     step: str | None            # ok/澄清/无实体/白名单未过/执行失败/超条数上限
     answer: str
     cypher: str | None          # 实际执行的 Cypher（可解释性）
