@@ -6,6 +6,7 @@ import { isDirected, levelLabel, typeLabel } from '../labels'
 import EvidenceGraph from '../components/EvidenceGraph.vue'
 import DrugChoices from '../components/DrugChoices.vue'
 import { buildHistory } from '../askContext'
+import { summarizeEvidence } from '../evidenceSummary'
 
 //: 一轮一个对象：{question, answer, meta}
 //: meta 里存接口返回的全部字段（意图、实体、Cypher、证据、忠实度…）。
@@ -55,10 +56,8 @@ async function refreshConversations() {
 
 /** 把扁平的 messages 还原成 turns。
  *
- *  ⚠️ 消息表只持久化了 `rewritten_query / cypher / evidence`，
- *     **没有** `intent / entities / row_count`。所以恢复出来的轮次
- *     只显示答案 + 改写 + Cypher + 证据子图，**不显示那三个标签**——
- *     宁可少显示，也不要在刷新后编造它们。
+ * 消息表只持久化了 `rewritten_query / cypher / evidence`，
+ * 前端只恢复用户需要的改写与证据图谱。
  */
 async function loadConversation(id) {
   busy.value = true
@@ -84,7 +83,6 @@ async function loadConversation(id) {
         last.meta = {
           rewritten: m.rewritten_query || '',
           ...(m.clarification ? { ...m.clarification, step: '澄清' } : {}),
-          cypher: m.cypher,
           evidence: m.evidence,
           restored: true,     // 标记"这是从库里恢复的"，模板据此少显示几个标签
         }
@@ -270,41 +268,11 @@ function stampClass(lv) {
   return 'ph-stamp--muted'
 }
 
-//: 证据的"体量"与出处。
-//: 为什么单独算这四项：**它们不依赖入库**
-//:   —— row_count / rows_preview 是当时的查询结果，没持久化；
-//:   而节点数、关系数、等级、来源都在 evidence 里，翻历史也一定拿得到。
-//: 上一版右栏只有"命中行数 / 忠实度"两行，翻到历史轮次就全变成"未入库"，
-//: 一整栏看起来像坏了。
-const eviFacts = computed(() => {
+const eviSummary = computed(() => {
   const t = evi.value && evi.value.t
   const meta = (t && t.meta) || {}
-  const ev = meta.evidence || {}
-  const nodes = ev.nodes || []
-  const edges = ev.edges || []
-  const lv = levelOf(t || {})
-  const src = ev.interaction ? ev.interaction.source : edges.find((edge) => edge.props?.source)?.props.source
-  return {
-    nodes: nodes.length,
-    edges: edges.length,
-    level: lv ? `${levelLabel(lv)} ${lv}` : '—',
-    source: sourceLabel(src),
-  }
-})
-
-//: 数据来源只翻这三个——图谱里只有它们三种写法，其余原样显示不硬翻。
-const SOURCE_CN = { ddinter: 'DDInter', insert: '说明书抽取', opencmkg: 'OpenCMKG' }
-function sourceLabel(s) {
-  if (!s) return '—'
-  return SOURCE_CN[String(s).toLowerCase()] || s
-}
-
-const faithfulText = computed(() => {
-  const meta = evi.value && evi.value.t && evi.value.t.meta
-  if (meta?.restored) return '核对结果未保存'
-  if (meta?.evidence_consistent === false) return '查询结果与依据不一致，请谨慎参考'
-  if (meta?.faithful === false) return '名称与依据不一致，请谨慎参考'
-  return meta?.faithful === true ? '回答中的名称与依据核对通过' : '未校验'
+  const { level, source, method, warning } = summarizeEvidence(meta)
+  return { level: level || '—', source, method, warning }
 })
 </script>
 
@@ -398,7 +366,6 @@ const faithfulText = computed(() => {
             <div v-else-if="t.meta && !t.meta.restored" class="ask__tags">
               <span>查询类型：{{ t.meta.intent || '—' }}</span>
               <span v-for="e in t.meta.entities" :key="e">{{ e }}</span>
-              <span v-if="t.meta.step === 'ok'" data-test="row-count">{{ t.meta.evidence?.interaction?.level_label || `查询返回 ${t.meta.row_count} 条记录` }}</span>
             </div>
             <!-- 从库里恢复的轮次没有 intent/entities/row_count（未持久化），如实说明 -->
             <p v-else-if="t.meta" class="ask__restored">
@@ -413,64 +380,35 @@ const faithfulText = computed(() => {
         </div>
       </div>
 
-      <!-- 右：依据（常驻）。这一栏是本轮改版的主角 -->
-      <aside class="ask__evi" aria-label="这一轮的依据">
+      <aside class="ask__evi" aria-label="这一轮的判断依据">
         <div class="ask__eviHead">
-          <span class="ask__eviLabel">依据</span>
+          <span class="ask__eviLabel">判断依据</span>
           <span class="ask__eviRound">{{ evi ? `第 ${evi.i + 1} 轮` : '尚无' }}</span>
         </div>
 
         <p v-if="evi?.t.meta?.step === '澄清'" class="ask__eviEmpty">等待确认查询对象，尚未执行查询。</p>
         <p v-else-if="evi?.t.meta?.step === '领域拒答'" class="ask__eviEmpty" data-test="scope-refusal">
-          本轮未执行图谱查询，没有用药结论或证据。请单独提出用药问题。
+          本轮不属于用药问答范围，没有用药结论或依据。请单独提出用药问题。
         </p>
         <p v-else-if="evi?.t.meta?.step && evi.t.meta.step !== 'ok'" class="ask__eviEmpty">
           {{ STEP_HINT[evi.t.meta.step] || '本轮没有可用的查询依据。' }}
         </p>
         <p v-else-if="evi?.t.meta?.restored && !evi.t.meta.evidence"
-           class="ask__eviEmpty">这轮历史对话没有保存查询语句或图谱证据，请查看左侧答复。</p>
+           class="ask__eviEmpty">这轮历史对话没有保存图谱依据，请查看左侧答复。</p>
         <template v-else-if="evi && evi.t.meta">
-          <EvidenceGraph v-if="evi.t.meta.evidence?.nodes?.length" :graph="asGraph(evi.t.meta.evidence)" />
+          <EvidenceGraph v-if="evi.t.meta.evidence?.nodes?.length" :graph="asGraph(evi.t.meta.evidence)" friendly />
           <p v-else class="ph-hint">本轮没有可展示的图谱依据，不能据此判断用药安全。</p>
 
-          <!-- 四行"体量 + 出处"：翻历史也拿得到，不会变成一片"未入库" -->
           <div class="ask__eviRows">
-            <div><span>节点</span><b>{{ eviFacts.nodes }}</b></div>
-            <div><span>关系</span><b>{{ eviFacts.edges }}</b></div>
-            <div><span>等级</span><b>{{ eviFacts.level }}</b></div>
-            <div><span>来源</span><b>{{ eviFacts.source }}</b></div>
+            <div v-if="eviSummary.level !== '—'"><span>风险等级</span><b>{{ eviSummary.level }}</b></div>
+            <div v-if="eviSummary.source"><span>数据来源</span><b>{{ eviSummary.source }}</b></div>
+            <div v-if="eviSummary.method"><span>匹配方式</span><b>{{ eviSummary.method }}</b></div>
           </div>
-
-          <!-- 这两项是"当时那次查询"的结果，没入库就如实说，不装成 0 -->
-          <div class="ask__eviChips">
-            <span v-if="evi.t.meta.row_count !== undefined && evi.t.meta.row_count !== null">
-              查询返回 {{ evi.t.meta.row_count }} 条记录
-            </span>
-            <span v-else>记录条数未保存</span>
-            <span>{{ faithfulText }}</span>
-          </div>
-
-          <p class="ask__eviLabel">实际执行的 CYPHER</p>
-          <p v-if="evi.t.meta.evidence?.interaction?.match_method === 'direct'">匹配依据：药品节点直接记录</p>
-          <p v-if="evi.t.meta.evidence?.params?.pairs">查询参数：{{ JSON.stringify(evi.t.meta.evidence.params) }}</p>
-          <pre class="ask__code" data-test="cypher">{{ evi.t.meta.cypher || '（未生成）' }}</pre>
-
-          <!-- ⚠️ 恢复出来的轮次**没有** rows_preview（未入库）。宁可明说"没保存"，
-               也不要留半截空壳。
-               （为什么不去补存：那 20 行原始数据体积大，而答案已经是对它的解读；
-                更关键的是图谱若变了，会出现"旧行配新答案"的不一致。） -->
-          <p v-if="evi.t.meta.restored" class="ph-muted">
-            历史记录未保存查询结果明细。
-          </p>
-          <details v-else-if="evi.t.meta.rows_preview" class="ask__rows">
-            <summary>命中结果（最多 20 行）</summary>
-            <pre>{{ JSON.stringify(evi.t.meta.rows_preview, null, 1) }}</pre>
-          </details>
+          <p v-if="eviSummary.warning" class="ph-hint">{{ eviSummary.warning }}</p>
         </template>
 
         <p v-else class="ask__eviEmpty">
-          提问之后，这一栏会显示答案背后的子图、Cypher 与命中行数——
-          不用展开任何折叠，就能看到结论是怎么来的。
+          提问之后，这一栏会显示答案对应的药品、疾病和关联依据。
         </p>
       </aside>
     </div>
@@ -645,7 +583,7 @@ const faithfulText = computed(() => {
 }
 .ask__step { margin-top: var(--ph-s3); }
 
-/* ── 依据栏 ─────────────────────────────────────────────── */
+/* ── 判断依据栏 ─────────────────────────────────────────── */
 .ask__evi {
   min-height: 0;
   overflow-y: auto;
@@ -675,48 +613,9 @@ const faithfulText = computed(() => {
   font-size: 12px; color: var(--ph-ink-2);
 }
 .ask__eviRows b { font-size: 12.5px; color: var(--ph-ink); font-weight: 650; }
-.ask__eviChips { display: flex; flex-wrap: wrap; gap: 5px; }
-.ask__eviChips span {
-  padding: 2px 7px;
-  border: 1px solid var(--ph-line);
-  border-radius: 3px;
-  font-size: 11px;
-  color: var(--ph-ink-3);
-}
 .ask__eviEmpty {
   margin: var(--ph-s2) 0 0;
   font-size: 12px; line-height: 1.8; color: var(--ph-ink-3);
-}
-
-.ask__code {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 4px;
-  background: #f5f5f2;
-  color: var(--ph-ink-2);
-  font-family: var(--ph-mono);
-  font-size: 11.5px; line-height: 1.7;
-  /* 右栏只有 340px，Cypher 必然超出。
-     让它在栏内折行，而不是横向滚动——横向滚动条会挡住最后半行。 */
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.ask__rows summary {
-  cursor: pointer;
-  font-size: 11.5px;
-  color: var(--ph-ink-2);
-  padding: 4px 0;
-}
-.ask__rows pre {
-  margin: 6px 0 0;
-  padding: 10px 12px;
-  border-radius: 4px;
-  background: #f5f5f2;
-  font-family: var(--ph-mono);
-  font-size: 11px; line-height: 1.65;
-  color: var(--ph-ink-2);
-  max-height: 240px;
-  overflow: auto;
 }
 
 /* ── 输入区 ─────────────────────────────────────────────── */

@@ -29,12 +29,15 @@ import { ingredientPath } from '../ingredientPath'
 const props = defineProps({
   graph: { type: Object, required: true },
   maxNodes: { type: Number, default: 15 },
+  friendly: { type: Boolean, default: false },
 })
 
 const box = ref(null)
 const path = computed(() => props.maxNodes >= 4 ? ingredientPath(props.graph || {}) : null)
 const note = ref('')
 const summary = ref('')
+const renderFailed = ref(false)
+const hasMore = ref(false)
 const canvasH = ref(340)
 let graph = null
 
@@ -226,10 +229,13 @@ async function draw() {
   if (!el) return
 
   const { nodes: rawNodes, edges: rawEdges, total, truncated, deg } = pick(props.graph || {})
+  renderFailed.value = false
+  hasMore.value = truncated
   if (!rawNodes.length) {
     summary.value = ''
     note.value = ''
     graph = null
+    renderFailed.value = true
     return
   }
 
@@ -390,14 +396,21 @@ async function draw() {
     try { graph.changeSize(el.clientWidth || W, H) } catch { /* 忽略 */ }
     if (!graph.getNodes().length) {
       note.value = '（图为空：G6 拿到了数据但没画出节点，请把控制台报错发我）'
+      renderFailed.value = true
     }
   } catch (e) {
     graph = null
     note.value = `（图形渲染失败：${e && e.message ? e.message : e}）`
+    renderFailed.value = true
   }
 }
 
 const nothing = computed(() => !props.graph || !(props.graph.nodes || []).length)
+const displayedNote = computed(() => {
+  if (!props.friendly) return note.value
+  if (renderFailed.value) return '图形暂时无法显示，请查看左侧答复。'
+  return hasMore.value ? '图中展示主要关联，完整内容请查看左侧答复。' : ''
+})
 
 //: 图例只列**这张图里真出现过**的类型，不把九种实体全铺一遍——
 //: 两节点的图底下摆五行图例，等于告诉用户"还有三样你没看到"。
@@ -452,17 +465,18 @@ onBeforeUnmount(() => {
     <div class="evi__relation">{{ path.relation }}</div>
   </div>
   <div v-else class="evi">
-    <p v-if="summary" class="evi__sum" data-test="graph-summary">{{ summary }}</p>
+    <p v-if="summary && !friendly" class="evi__sum" data-test="graph-summary">{{ summary }}</p>
     <div v-if="!nothing" ref="box" class="evi__canvas" data-test="evidence-graph"
          :style="{ height: canvasH + 'px' }" />
     <p v-if="nothing" class="evi__note">
       这个回答没有可画的证据子图。
     </p>
     <template v-else>
-      <p class="evi__note">
+      <p v-if="!friendly" class="evi__note">
         <b>描边更粗的是枢纽</b>；无向关系不画箭头——存储方向不代表语义方向。
         <span v-if="note" class="evi__warn"> ⚠️ {{ note }}</span>
       </p>
+      <p v-else-if="displayedNote" class="evi__note">{{ displayedNote }}</p>
       <div v-if="legend.length" class="evi__legend">
         <span v-for="l in legend" :key="l.t">
           <i :style="{ background: l.c }"></i>{{ l.label }}
