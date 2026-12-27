@@ -21,7 +21,8 @@ def _identify(token: str):
         return None
     with SessionLocal() as database:
         user = database.get(AppUser, int(payload['sub']))
-        if user:
+        if (user and user.is_active and user.role in ('doctor', 'user')
+                and user.auth_version == payload.get('version', 0)):
             return user.id, user.role, payload['exp']
 
 
@@ -63,6 +64,9 @@ async def stream_updates(socket: WebSocket):
             if incoming in done:
                 if incoming.result()['type'] != 'websocket.disconnect':
                     await socket.close(code=1008)
+                return
+            if await run_in_threadpool(_identify, token) != identity:
+                await socket.close(code=4401)
                 return
             if pending in done:
                 changed.clear()

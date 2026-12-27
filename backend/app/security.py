@@ -57,7 +57,7 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_access_token(user_id: int, username: str) -> str:
+def create_access_token(user_id: int, username: str, auth_version: int = 0) -> str:
     """签发 JWT。``sub`` 放 user_id（字符串，JWT 规范要求）。"""
     settings = get_settings()
     if not settings.jwt_configured:
@@ -70,6 +70,7 @@ def create_access_token(user_id: int, username: str) -> str:
     now = datetime.now(timezone.utc)
     payload: dict[str, Any] = {
         "sub": str(user_id),
+        "version": auth_version,
         "username": username,
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.jwt_expire_minutes))

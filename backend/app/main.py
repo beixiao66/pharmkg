@@ -23,6 +23,7 @@ from sqlalchemy import create_engine, text
 
 from app.config import get_settings
 from app.routers import ask as ask_router
+from app.routers import admin as admin_router
 from app.routers import auth as auth_router
 from app.routers import conversations as conversations_router
 from app.routers import consultations as consultations_router
@@ -61,6 +62,7 @@ app = FastAPI(
 )
 
 app.include_router(auth_router.router)
+app.include_router(admin_router.router)
 app.include_router(conversations_router.router)
 app.include_router(consultations_router.router)
 app.include_router(medicine_box_router.router)

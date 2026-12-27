@@ -1,0 +1,115 @@
+<script setup>
+import { ref, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import api, { humanizeError } from '../api'
+
+defineProps({ username: String })
+defineEmits(['logout'])
+const sections = { users: '账号管理', audit: '操作审计' }
+const roles = { user: '普通用户', doctor: '医生', admin: '管理员' }
+const section = ref('users')
+const keyword = ref('')
+const role = ref('')
+const page = ref(1)
+const result = ref({ items: [], total: 0, size: 15 })
+const busy = ref(false)
+const error = ref('')
+let sequence = 0
+
+async function load(current = 1) {
+  const request = ++sequence
+  page.value = current
+  busy.value = true
+  error.value = ''
+  result.value = { items: [], total: 0, size: 15 }
+  const params = { page: current }
+  if (section.value === 'users') Object.assign(params, { keyword: keyword.value, role: role.value || undefined })
+  try {
+    const { data } = await api.get(`/admin/${section.value}`, { params })
+    if (request === sequence) result.value = data
+  } catch (failure) {
+    if (request === sequence) error.value = humanizeError(failure)
+  } finally {
+    if (request === sequence) busy.value = false
+  }
+}
+watch(section, () => load(), { immediate: true })
+
+async function decide(title, path, body, method = 'post') {
+  try {
+    const { value } = await ElMessageBox.prompt('请填写操作原因，勿录入患者隐私。', title, {
+      confirmButtonText: '确认', cancelButtonText: '取消', inputType: 'textarea',
+      inputValidator: text => (text?.trim().length >= 2 && text.trim().length <= 300) || '请输入 2–300 字',
+    })
+    busy.value = true
+    await api.request({ method, url: `/admin/${path}`, data: { ...body, reason: value.trim() } })
+    ElMessage.success('操作已记录')
+  } catch (failure) {
+    if (failure === 'cancel' || failure === 'close') return
+    ElMessage.error(humanizeError(failure))
+  }
+  await load(page.value)
+}
+const dateText = value => new Date(value).toLocaleString('zh-CN', { hour12: false })
+</script>
+
+<template>
+  <div class="console">
+    <header><strong>智能用药系统 · 管理中心</strong><span>{{ username }}</span><el-button text @click="$emit('logout')">退出登录</el-button></header>
+    <div class="workspace">
+      <nav aria-label="管理导航">
+        <button v-for="(label, key) in sections" :key="key" :aria-current="section === key ? 'page' : undefined" @click="section = key">{{ label }}</button>
+      </nav>
+      <main v-loading="busy">
+        <h1>{{ sections[section] }}</h1>
+        <form @submit.prevent="load()">
+          <template v-if="section === 'users'">
+            <el-input v-model="keyword" placeholder="搜索用户名" clearable maxlength="64" />
+            <el-select v-model="role" placeholder="全部角色" clearable @change="load()">
+              <el-option v-for="(label, key) in roles" :key="key" :value="key" :label="label" />
+            </el-select>
+          </template>
+          <el-button native-type="submit" type="primary">{{ section === 'users' ? '查询' : '刷新' }}</el-button>
+        </form>
+        <el-alert v-if="error" type="error" :title="error" :closable="false" />
+        <el-table v-else :key="section" :data="result.items" row-key="id" empty-text="暂无记录">
+          <el-table-column label="编号" prop="id" width="80" />
+          <template v-if="section === 'users'">
+            <el-table-column label="用户名" prop="username" min-width="140" />
+            <el-table-column label="角色" width="100"><template #default="{ row }">{{ roles[row.role] }}</template></el-table-column>
+            <el-table-column label="所属医院" prop="hospital" min-width="130" />
+            <el-table-column label="状态" width="92"><template #default="{ row }"><el-tag :type="row.is_active ? 'success' : 'danger'">{{ row.is_active ? '正常' : '已停用' }}</el-tag></template></el-table-column>
+            <el-table-column label="操作" width="105" fixed="right"><template #default="{ row }">
+              <span v-if="row.role === 'admin'">受保护</span>
+              <el-button v-else link :type="row.is_active ? 'danger' : 'primary'" @click="decide(`${row.is_active ? '停用' : '启用'}账号：${row.username}`, `users/${row.id}/activation`, { active: !row.is_active }, 'patch')">{{ row.is_active ? '停用' : '启用' }}</el-button>
+            </template></el-table-column>
+          </template>
+          <template v-if="section === 'audit'">
+            <el-table-column label="管理员 ID" prop="actor_id" width="115" />
+            <el-table-column label="操作" prop="action" min-width="130" />
+            <el-table-column label="对象" prop="target" min-width="130" />
+            <el-table-column label="原因" prop="reason" min-width="180" />
+          </template>
+          <el-table-column label="时间" width="195"><template #default="{ row }">{{ dateText(row.created_at) }}</template></el-table-column>
+        </el-table>
+        <el-pagination v-if="result.total" :current-page="page" :page-size="result.size" :total="result.total" layout="total, prev, pager, next" @current-change="load" />
+      </main>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.console { min-height: 100vh; background: var(--ph-page); color: var(--ph-ink); }
+header, form { display:flex; align-items:center; gap:12px; }
+header { padding:14px 4%; background:var(--ph-surface); border-bottom:1px solid var(--ph-line); }
+header strong { margin-right:auto; color:var(--ph-brand); font-size:17px; }
+.workspace { display:grid; grid-template-columns:168px minmax(0,1fr); gap:24px; max-width:1440px; padding:32px 4%; margin:auto; }
+nav button { display:block; width:100%; padding:13px 16px; text-align:left; border:0; background:none; border-radius:6px; cursor:pointer; font:inherit; color:var(--ph-ink-2); }
+nav button:hover, nav button[aria-current] { color:var(--ph-brand); background:var(--ph-brand-soft); font-weight:600; }
+main { background:var(--ph-surface); border:1px solid var(--ph-line); padding:24px; border-radius:10px; min-width:0; }
+h1 { margin:0 0 18px; font-size:22px; }
+form { flex-wrap:wrap; margin-bottom:18px; }
+form .el-input, form .el-select { max-width:200px; }
+.el-pagination { margin-top:18px; overflow:auto; }
+@media(max-width:800px){ .workspace { grid-template-columns:minmax(0,1fr); gap:12px; padding-top:12px; } nav { display:flex; overflow:auto; } nav button { white-space:nowrap; } main { padding:14px; } }
+</style>

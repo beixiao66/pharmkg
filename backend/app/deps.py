@@ -45,4 +45,12 @@ def get_current_user(
     if user is None:
         # 令牌签名合法但用户已被删——同样按未认证处理。
         raise _unauthorized("用户不存在")
+    if not user.is_active or user.auth_version != payload.get('version', 0):
+        raise _unauthorized('账号已停用或登录已失效')
+    return user
+
+
+def require_admin(user: AppUser = Depends(get_current_user)) -> AppUser:
+    if user.role != 'admin':
+        raise HTTPException(403, '仅管理员可访问')
     return user

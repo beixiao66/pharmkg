@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import api from './api'
 import LoginView from './views/LoginView.vue'
+import AdminView from './views/AdminView.vue'
 import MedicineBoxView from './views/MedicineBoxView.vue'
 import AskView from './views/AskView.vue'
 import DataBoardView from './views/DataBoardView.vue'
@@ -66,12 +67,16 @@ watch(tab, (v) => {
 //:   · 刷新后若没有（换过浏览器、或早先版本登录过），用 /auth/me 补一次；
 //:   · **不做头像**：这不是社交产品，一个名字已经说明"这是谁的数据"。
 const user = ref(localStorage.getItem('smartmed:user') || '')
-const role = ref(localStorage.getItem('smartmed:role') || 'user')
+const role = ref('')
+const sessionError = ref(false)
 
 async function ensureUser() {
-  if (user.value || !token.value) return
+  if (!token.value) return
+  const expected = token.value
+  sessionError.value = false
   try {
     const { data } = await api.get('/auth/me')
+    if (expected !== token.value) return
     if (data && data.username) {
       user.value = data.username
       role.value = data.role || 'user'
@@ -79,18 +84,18 @@ async function ensureUser() {
       try { localStorage.setItem('smartmed:role', role.value) } catch { /* 隐私模式 */ }
     }
   } catch {
-    // 拿不到就不显示名字，绝不因为这一件事挡住任何操作
+    if (expected === token.value) sessionError.value = true
   }
 }
 
 watch(token, (v) => {
   if (v) {
     user.value = localStorage.getItem('smartmed:user') || ''
-    role.value = localStorage.getItem('smartmed:role') || 'user'
+    role.value = ''
     ensureUser()
   } else {
     user.value = ''
-    role.value = 'user'
+    role.value = ''
   }
 })
 
@@ -114,6 +119,11 @@ function logout() {
 <template>
   <!-- 未登录：整屏给登录页（它自己是左右分栏，需要满高） -->
   <LoginView v-if="!token" @logged-in="token = $event" />
+  <div v-else-if="!role" class="main__inner">
+    <p v-if="!sessionError">正在确认账号身份…</p>
+    <template v-else>无法确认登录状态。<el-button @click="ensureUser">重试</el-button><el-button @click="logout">退出</el-button></template>
+  </div>
+  <AdminView v-else-if="role === 'admin'" :username="user" @logout="logout" />
 
   <!-- 已登录：左侧导航 + 内容区 -->
   <div v-else class="app">

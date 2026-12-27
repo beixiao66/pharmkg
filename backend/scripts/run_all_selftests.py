@@ -41,6 +41,7 @@ LOG_DIR = REPO_ROOT / "_tmp" / "selftests"
 #: (显示名, 脚本路径, 工作目录, 关键词)
 #: 关键词只用于 --only 过滤，不参与判定。
 TESTS: list[tuple[str, str, Path, str]] = [
+    ('管理端权限与业务', 'scripts/admin_selftest.py', BACKEND_DIR, 'admin'),
     ("L4 数字断言与零漂移", "scripts/verify_l4.py", REPO_ROOT, "l4"),
     ("L6 用药安全校验", "scripts/l6_selftest.py", BACKEND_DIR, "l6"),
     ("L7 会话管理", "scripts/l7_selftest.py", BACKEND_DIR, "l7"),

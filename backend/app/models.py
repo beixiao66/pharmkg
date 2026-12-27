@@ -40,6 +40,8 @@ class AppUser(Base):
     #: 留 255 是为了将来换算法（argon2 更长）时不用改表。
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(16), nullable=False, server_default="user")
+    is_active: Mapped[bool] = mapped_column(server_default="true")
+    auth_version: Mapped[int] = mapped_column(server_default="0")
     hospital: Mapped[str | None] = mapped_column(String(160), nullable=True)
     #: 孕妇 / 哺乳期 / 儿童 / 老年 / 肝功能不全 / 肾功能不全 …
     population_tags: Mapped[list[str]] = mapped_column(
@@ -55,6 +57,17 @@ class AppUser(Base):
 
     conversations: Mapped[list["Conversation"]] = relationship(
         back_populates="user", cascade="all, delete-orphan")
+
+
+class AdminAudit(Base):
+    __tablename__ = 'admin_audit'
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    actor_id: Mapped[int] = mapped_column(BigInteger)
+    action: Mapped[str] = mapped_column(String(48))
+    target: Mapped[str] = mapped_column(String(200))
+    reason: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
 class Conversation(Base):

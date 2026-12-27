@@ -21,7 +21,7 @@ router = APIRouter(prefix="/auth", tags=["认证"])
 def _token_response(user: AppUser) -> TokenResponse:
     settings = get_settings()
     return TokenResponse(
-        access_token=create_access_token(user.id, user.username),
+        access_token=create_access_token(user.id, user.username, user.auth_version),
         expires_in=settings.jwt_expire_minutes * 60,
         user_id=user.id,
         username=user.username,
@@ -69,6 +69,8 @@ def login(body: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     if user is None or not verify_password(body.password, user.password_hash):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED,
                             detail="用户名或密码不正确")
+    if not user.is_active:
+        raise HTTPException(403, '账号已停用，请联系管理员')
     return _token_response(user)
 
 
