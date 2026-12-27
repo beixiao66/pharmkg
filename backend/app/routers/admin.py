@@ -9,6 +9,7 @@ from app.consultation_events import notify
 from app.db import get_db
 from app.deps import require_admin
 from app.models import AdminAudit, AppUser
+from app.operations import overview
 
 router = APIRouter(prefix='/admin', tags=['平台管理'], dependencies=[Depends(require_admin)])
 
@@ -34,6 +35,11 @@ def paged(db, statement, page, size=15):
     total = db.scalar(select(func.count()).select_from(statement.order_by(None).subquery()))
     rows = db.execute(statement.offset((page - 1) * size).limit(size)).mappings()
     return dict(total=total, items=[dict(row) for row in rows], size=size)
+
+
+@router.get('/overview')
+def dashboard(days: int = Query(7, ge=1, le=90), db: Session = Depends(get_db)):
+    return overview(db, days)
 
 
 @router.get('/users')

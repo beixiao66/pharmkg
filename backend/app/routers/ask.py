@@ -25,7 +25,8 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, status
 from app.ask_errors import ask_failure
 
-from app.deps import get_current_user
+from app.deps import get_current_user, require_admin
+from app.operations import record_ask
 from app.models import AppUser
 from app.schemas import AskRequest, AskResponse
 
@@ -59,6 +60,7 @@ def ask(body: AskRequest,
         response = AskResponse(**out)
     except Exception as exc:  # noqa: BLE001
         elapsed = round((time.perf_counter() - started) * 1000, 2)
+        record_ask(None, elapsed, metrics)
         if failure := ask_failure(exc):
             log.warning("ask rejected request_id=%s duration_ms=%s error=%s status=%d detail=%s metrics=%s",
                         request_id, elapsed, type(exc).__name__, failure.status_code, failure.detail, metrics)
@@ -71,13 +73,14 @@ def ask(body: AskRequest,
 
     elapsed = round((time.perf_counter() - started) * 1000, 2)
     report = log.warning if response.step == '执行失败' else log.info
+    record_ask(response.step, elapsed, metrics)
     report("ask completed request_id=%s duration_ms=%s step=%s metrics=%s",
            request_id, elapsed, response.step, metrics)
     return response
 
 
 @router.post("/ask/reload-index", summary="重建实体链接索引（图谱变更后用）")
-def reload_index(user: AppUser = Depends(get_current_user)) -> dict:
+def reload_index(user: AppUser = Depends(require_admin)) -> dict:
     """清缓存，下次 `/ask` 会重建。图谱重导之后必须调一次，否则还会用旧名字。"""
     from app import l5_service
     l5_service.reload_index()

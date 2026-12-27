@@ -1,16 +1,19 @@
 import sys
 import unittest
+from unittest.mock import patch
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, text
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.db import SessionLocal
 from app.main import app
 from app.models import AdminAudit, AppUser
 from app.security import hash_password
+from app import operations
 
 
 class AdminTest(unittest.TestCase):
@@ -78,11 +81,40 @@ class AdminTest(unittest.TestCase):
             socket.send_text(headers['Authorization'].split()[1])
             self.assertEqual(socket.receive()['code'], 4401)
 
+    def test_overview(self):
+        member = self.register('user')
+        self.assertEqual(self.client.post('/ask/reload-index', headers=member).status_code, 403)
+        self.assertEqual(self.client.post('/ask/reload-index', headers=self.admin).status_code, 200)
+        with patch('app.operations.GraphDatabase.driver', side_effect=RuntimeError('offline')):
+            result = self.client.get('/admin/overview', headers=self.admin)
+            self.assertEqual(result.status_code, 200)
+            self.assertIsNone(result.json()['coverage'])
+            self.assertNotIn('offline', result.text)
+        with SessionLocal() as database:
+            @contextmanager
+            def transaction():
+                yield database
+                database.flush()
+            with patch('app.operations.SessionLocal.begin', transaction), patch('app.operations.coverage', return_value=None):
+                database.execute(text('CREATE TEMP TABLE ask_metric (LIKE public.ask_metric INCLUDING DEFAULTS) ON COMMIT DROP'))
+                before = operations.overview(database, 1)
+                self.assertIsNone(before['success_rate'])
+                for step in ('ok', '澄清', '无实体', '领域拒答', '执行失败', None):
+                    operations.record_ask(step, 150, dict(llm_calls=2, failed_stage='query' if step else '私有内容'))
+                result = operations.overview(database, 1)
+                self.assertEqual(result['success_rate'], 16.67)
+                self.assertEqual(result['llm_calls'], 12)
+                self.assertEqual(result['average_ms'], 150)
+                self.assertEqual(result['failures'], {'query': 1, 'other': 1})
+                database.rollback()
+        with patch('app.operations.SessionLocal.begin', side_effect=RuntimeError('offline')):
+            operations.record_ask('ok', 12, {})
+
     def test_accounts(self):
         self.assertEqual(self.client.post('/auth/register', json=dict(username='blocked'+self.suffix,
                          password=self.password, role='admin')).status_code, 422)
         member = self.register('user')
-        for path in ('/admin/users', '/admin/audit'):
+        for path in ('/admin/users', '/admin/audit', '/admin/overview', '/admin/doctors'):
             self.assertEqual(self.client.get(path).status_code, 401)
             self.assertEqual(self.client.get(path, headers=member).status_code, 403)
         rows = self.client.get('/admin/users', headers=self.admin,

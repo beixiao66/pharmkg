@@ -280,7 +280,7 @@ def main() -> int:
         # ── 索引重建 ──
         print("\n── 索引缓存 ──")
         r = client.post("/ask/reload-index", headers=h)
-        check("可重建索引（图谱变更后要用）", r.status_code == 200,
+        check("普通账号不能重建全局索引", r.status_code == 403,
               str(r.json() if r.status_code == 200 else r.status_code))
 
         # ── 问答页依赖的持久化契约（L7 的验收：刷新/重登不丢历史）──
@@ -452,4 +452,6 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    from unittest.mock import patch
+    with patch('app.routers.ask.record_ask'):
+        raise SystemExit(main())

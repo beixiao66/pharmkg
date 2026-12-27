@@ -69,6 +69,17 @@ class AppUser(Base):
         back_populates="user", cascade="all, delete-orphan")
 
 
+class AskMetric(Base):
+    __tablename__ = 'ask_metric'
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    outcome: Mapped[str] = mapped_column(String(16))
+    failed_stage: Mapped[str | None] = mapped_column(String(24))
+    duration_ms: Mapped[int]
+    llm_calls: Mapped[int]
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
 class AdminAudit(Base):
     __tablename__ = 'admin_audit'
 

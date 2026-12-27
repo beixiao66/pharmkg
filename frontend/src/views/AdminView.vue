@@ -2,15 +2,17 @@
 import { reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api, { humanizeError } from '../api'
+import AdminOverview from './AdminOverview.vue'
 
 defineProps({ username: String })
 defineEmits(['logout'])
-const sections = { users: '账号管理', doctors: '医生审核', ingredients: '成分审核', audit: '操作审计' }
+const sections = { overview: '运营概览', users: '账号管理', doctors: '医生审核', ingredients: '成分审核', audit: '操作审计' }
+const days = ref(7)
 const statuses = { pending: '待审核', approved: '已通过', rejected: '已驳回' }
 const syncs = { not_synced: '未同步', synced: '已同步', failed: '同步失败' }
 const status = ref('')
 const roles = { user: '普通用户', doctor: '医生', admin: '管理员' }
-const section = ref('users')
+const section = ref('overview')
 const keyword = ref('')
 const role = ref('')
 const page = ref(1)
@@ -25,7 +27,7 @@ async function load(current = 1) {
   busy.value = true
   error.value = ''
   result.value = { items: [], total: 0, size: 15 }
-  const params = { page: current }
+  const params = section.value === 'overview' ? { days: days.value } : { page: current }
   if (['doctors', 'ingredients'].includes(section.value)) params.status = status.value || undefined
   if (section.value === 'users') Object.assign(params, { keyword: keyword.value, role: role.value || undefined })
   try {
@@ -98,6 +100,9 @@ async function submitProposal() {
       <main v-loading="busy">
         <h1>{{ sections[section] }}</h1>
         <form @submit.prevent="load()">
+          <el-select v-if="section === 'overview'" v-model="days" aria-label="问答统计周期" @change="load()">
+            <el-option v-for="period in [1, 7, 30, 90]" :key="period" :value="period" :label="`问答 · 近 ${period} 天`" />
+          </el-select>
           <el-select v-if="['doctors', 'ingredients'].includes(section)" v-model="status" :placeholder="section === 'doctors' ? '全部审核状态' : '全部候选状态'" clearable @change="load()">
             <el-option v-for="(label, key) in statuses" :key="key" :value="key" :label="label" />
           </el-select>
@@ -111,6 +116,9 @@ async function submitProposal() {
           <el-button v-if="section === 'ingredients'" type="primary" plain @click="openProposal">登记候选</el-button>
         </form>
         <el-alert v-if="error" type="error" :title="error" :closable="false" />
+        <template v-else-if="section === 'overview'">
+          <AdminOverview v-if="result.outcomes" :stats="result" @navigate="section = $event" />
+        </template>
         <el-table v-else :key="section" :data="result.items" row-key="id" empty-text="暂无记录">
           <el-table-column label="编号" prop="id" width="80" />
           <template v-if="section === 'users'">
@@ -161,7 +169,7 @@ async function submitProposal() {
           </template>
           <el-table-column label="时间" width="195"><template #default="{ row }">{{ dateText(row.created_at) }}</template></el-table-column>
         </el-table>
-        <el-pagination v-if="result.total" :current-page="page" :page-size="result.size" :total="result.total" layout="total, prev, pager, next" @current-change="load" />
+        <el-pagination v-if="section !== 'overview' && result.total" :current-page="page" :page-size="result.size" :total="result.total" layout="total, prev, pager, next" @current-change="load" />
       </main>
     </div>
     <el-dialog v-model="proposalOpen" title="登记成分候选" width="min(620px, 94vw)">
