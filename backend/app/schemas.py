@@ -64,13 +64,15 @@ class UserResponse(OrmResponse):
 
 
 class ConsultationCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     subject: str = Field(min_length=2, max_length=120)
     content: str = Field(min_length=1, max_length=4000)
 
 
 class ConsultationResponse(OrmResponse):
     id: int
-    user_id: int
+    user_id: int | None
+    unread_count: int = 0
     doctor_id: int | None
     subject: str
     status: str
@@ -82,6 +84,7 @@ class ConsultationResponse(OrmResponse):
 
 
 class ConsultationMessageCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     content: str = Field(min_length=1, max_length=4000)
 
 

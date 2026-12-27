@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import api, { humanizeError } from '../api'
 
@@ -7,21 +7,46 @@ const props = defineProps({ role: { type: String, default: 'user' } })
 const consultations = ref([])
 const selected = ref(null)
 const messages = ref([])
+const chatPanel = ref(null)
 const subject = ref('')
 const draft = ref('')
 const firstMessage = ref('')
 const busy = ref(false)
 let pollHandle = null
+let socket = null
+let retryHandle = null
+let refreshHandle = null
+let retries = 0
+let refreshing = false
+let refreshQueued = false
+let disposed = false
+let messageRequest = 0
+let listRequest = 0
+const lastRead = new Map()
+const connected = ref(false)
 
 const isDoctor = computed(() => props.role === 'doctor')
 const selectedId = computed(() => selected.value?.id)
+const waiting = computed(() => isDoctor.value && selected.value?.status === 'open')
+
+function selectItem(item) {
+  if (selectedId.value !== item?.id) {
+    messageRequest++
+    messages.value = []
+    draft.value = ''
+  }
+  selected.value = item
+}
 
 async function loadList() {
+  const request = ++listRequest
   try {
-    consultations.value = (await api.get('/consultations')).data
+    const { data } = await api.get('/consultations')
+    if (disposed || request !== listRequest) return
+    consultations.value = data
     if (selectedId.value) {
       const latest = consultations.value.find((item) => item.id === selectedId.value)
-      if (latest) selected.value = latest
+      selectItem(latest || null)
     }
   } catch (error) {
     ElMessage.error('加载问诊列表失败：' + humanizeError(error))
@@ -29,16 +54,44 @@ async function loadList() {
 }
 
 async function loadMessages() {
-  if (!selectedId.value) return
+  const id = selectedId.value
+  if (!id || waiting.value || disposed || document.hidden) return
+  const request = ++messageRequest
+  const stale = () => disposed || request !== messageRequest || id !== selectedId.value
   try {
-    messages.value = (await api.get(`/consultations/${selectedId.value}/messages`)).data
+    let after = messages.value.length ? messages.value[messages.value.length - 1].id : 0
+    while (true) {
+      const page = (await api.get(`/consultations/${id}/messages`, { params: { after } })).data
+      if (stale()) return
+      if (page.length) {
+        messages.value.push(...page)
+        after = page[page.length - 1].id
+        await nextTick()
+        if (stale()) return
+        if (chatPanel.value) chatPanel.value.scrollTop = chatPanel.value.scrollHeight
+      }
+      if (page.length < 500) break
+    }
+    const newest = messages.value.reduce(
+      (latest, message) => message.sender_role === props.role ? latest : Math.max(latest, message.id),
+      0,
+    )
+    if (document.hidden || !newest || newest <= (lastRead.get(id) || 0)) return
+    try {
+      await api.post(`/consultations/${id}/read`, null, { params: { through: newest } })
+    } catch (error) {
+      ElMessage.error('更新已读状态失败：' + humanizeError(error))
+      return
+    }
+    lastRead.set(id, Math.max(lastRead.get(id) || 0, newest))
+    if (!stale()) await loadList()
   } catch (error) {
-    ElMessage.error('加载问诊消息失败：' + humanizeError(error))
+    if (!stale()) ElMessage.error('加载问诊消息失败：' + humanizeError(error))
   }
 }
 
 async function openConsultation(item) {
-  selected.value = item
+  selectItem(item)
   await loadMessages()
 }
 
@@ -63,7 +116,7 @@ async function startConsultation() {
 async function acceptConsultation(item) {
   try {
     const { data } = await api.post(`/consultations/${item.id}/accept`)
-    selected.value = data
+    if (selectedId.value === item.id) selectItem(data)
     await loadList()
     await loadMessages()
   } catch (error) {
@@ -73,13 +126,15 @@ async function acceptConsultation(item) {
 
 async function sendMessage() {
   if (!draft.value.trim() || !selectedId.value || busy.value) return
+  const id = selectedId.value
+  const text = draft.value
   busy.value = true
   try {
-    await api.post(`/consultations/${selectedId.value}/messages`, {
-      content: draft.value.trim(),
+    await api.post(`/consultations/${id}/messages`, {
+      content: text.trim(),
     })
-    draft.value = ''
-    await Promise.all([loadMessages(), loadList()])
+    if (id === selectedId.value && draft.value === text) draft.value = ''
+    await refreshLive()
   } catch (error) {
     ElMessage.error('发送失败：' + humanizeError(error))
   } finally {
@@ -91,29 +146,106 @@ async function closeConsultation() {
   if (!selectedId.value) return
   try {
     const { data } = await api.post(`/consultations/${selectedId.value}/close`)
-    selected.value = data
+    if (selectedId.value === data.id) selectItem(data)
     await loadList()
   } catch (error) {
     ElMessage.error('结束问诊失败：' + humanizeError(error))
   }
 }
 
-onMounted(async () => {
-  await loadList()
+function resume() {
+  if (!document.hidden) refreshLive()
+}
+
+onMounted(() => {
+  document.addEventListener('visibilitychange', resume)
+  refreshLive()
+  connectEvents()
   pollHandle = window.setInterval(() => {
-    loadList()
-    loadMessages()
-  }, 5000)
+    if (!connected.value) refreshLive()
+  }, 20000)
 })
-onUnmounted(() => window.clearInterval(pollHandle))
+onUnmounted(() => {
+  disposed = true
+  document.removeEventListener('visibilitychange', resume)
+  window.clearInterval(pollHandle)
+  window.clearTimeout(retryHandle)
+  window.clearTimeout(refreshHandle)
+  if (socket) {
+    socket.onopen = null
+    socket.onmessage = null
+    socket.onclose = null
+    socket.onerror = null
+    socket.close()
+    socket = null
+  }
+})
+
+async function refreshLive() {
+  if (disposed) return
+  if (refreshing) {
+    refreshQueued = true
+    return
+  }
+  refreshing = true
+  try {
+    do {
+      refreshQueued = false
+      await loadList()
+      await loadMessages()
+    } while (refreshQueued && !disposed)
+  } finally {
+    refreshing = false
+  }
+}
+
+function connectEvents() {
+  if (disposed) return
+  if (!localStorage.getItem('token') || typeof WebSocket === 'undefined') return
+  const scheme = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
+  socket = new WebSocket(`${scheme}//${window.location.host}/api/consultations/events`)
+  socket.onopen = () => {
+    const token = localStorage.getItem('token')
+    if (socket && token) socket.send(token)
+    else if (socket) socket.close()
+  }
+  socket.onmessage = (event) => {
+    if (event.data === 'ready') {
+      connected.value = true
+      retries = 0
+      refreshLive()
+    } else if (event.data === 'changed') {
+      window.clearTimeout(refreshHandle)
+      refreshHandle = window.setTimeout(refreshLive, 120)
+    }
+  }
+  socket.onclose = (event) => {
+    connected.value = false
+    if (disposed) return
+    if (event.code === 4401) {
+      localStorage.removeItem('token')
+      window.dispatchEvent(new Event('smartmed:logout'))
+      return
+    }
+    retries += 1
+    retryHandle = window.setTimeout(connectEvents, Math.min(15000, 1000 * 2 ** retries))
+  }
+  socket.onerror = () => {
+    if (socket) socket.close()
+  }
+}
 </script>
 
 <template>
   <div>
     <header class="ph-page">
       <h1>医生在线问诊</h1>
-      <p v-if="isDoctor">查看待接诊患者，接诊后与患者进行真人交流。</p>
-      <p v-else>向在线医生发起问诊，由医生本人回复。这里不是 AI 自动答复。</p>
+      <p v-if="isDoctor">查看待接诊患者，接诊后与患者进行真人交流。
+        <small class="consult-live" :class="{ ok: connected }">{{ connected ? '实时更新已连接' : '正在重新连接实时更新（仍可手动发送）' }}</small>
+      </p>
+      <p v-else>向在线医生发起问诊，由医生本人回复。这里不是 AI 自动答复。
+        <small class="consult-live" :class="{ ok: connected }">{{ connected ? '实时更新已连接' : '正在重新连接实时更新（仍可手动发送）' }}</small>
+      </p>
     </header>
 
     <el-row :gutter="14">
@@ -133,6 +265,7 @@ onUnmounted(() => window.clearInterval(pollHandle))
                   class="consult-item" :class="{ active: selectedId === item.id }"
                   @click="openConsultation(item)">
             <b>{{ item.subject }}</b>
+            <em v-if="item.unread_count" class="consult-unread" :aria-label="`${item.unread_count} 条未读`">{{ item.unread_count }}</em>
             <span>{{ isDoctor ? `患者：${item.patient_name}` : (item.doctor_name || '等待医生接诊') }}</span>
             <small>{{ item.status === 'open' ? '待接诊' : item.status === 'active' ? '问诊中' : '已结束' }}
               · {{ item.last_message || '暂无消息' }}</small>
@@ -152,8 +285,8 @@ onUnmounted(() => window.clearInterval(pollHandle))
                          @click="closeConsultation">结束问诊</el-button>
             </div>
           </template>
-          <div v-if="selected" class="consult-messages">
-            <el-empty v-if="!messages.length" description="还没有消息" />
+          <div v-if="selected" ref="chatPanel" class="consult-messages">
+            <el-empty v-if="!messages.length" :description="waiting ? '接诊后可查看患者描述' : '还没有消息'" />
             <article v-for="message in messages" :key="message.id"
                      class="consult-message" :class="{ mine: message.sender_role === role }">
               <small>{{ message.sender_role === 'doctor' ? '医生' : '患者' }} · {{ message.sender_name }}</small>
@@ -186,6 +319,12 @@ onUnmounted(() => window.clearInterval(pollHandle))
 }
 .consult-item.active { border-color: var(--ph-brand); background: var(--ph-brand-soft); }
 .consult-item span, .consult-item small { color: var(--ph-muted); }
+.consult-item { position: relative; }
+.consult-item b { padding-right: 32px; overflow-wrap: anywhere; }
+.consult-unread { position: absolute; top: 10px; right: 10px; padding: 1px 6px; border-radius: 10px; color: #fff; background: var(--ph-brand); font-size: 11px; font-style: normal; }
+.consult-live { display: inline-block; margin-left: 8px; font-size: 12px; color: var(--ph-ink-3); }
+.consult-live::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; background: var(--ph-ink-3); }
+.consult-live.ok::before { background: var(--ph-accent); }
 .consult-item small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .consult-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .consult-messages { display: grid; align-content: start; gap: 10px; min-height: 280px; max-height: 55vh; overflow-y: auto; }

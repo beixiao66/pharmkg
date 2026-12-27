@@ -82,6 +82,7 @@ cd backend
 py -3.13 -m venv .venv
 .venv\Scripts\activate
 pip install -r requirements.txt
+python -m alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
@@ -118,17 +119,22 @@ npm run dev          # → http://127.0.0.1:5173
 
 > **医生账号边界**：当前为毕业设计演示流程，注册时填写医院名称不等于执业资质认证；系统不能验证医生身份，不应作为真实医疗服务使用。
 
+双端演示请用普通窗口与无痕窗口分别登录，避免同源标签页共享登录状态。待接诊时只展示编号，接诊医生才能查看患者姓名、主诉及消息。
+问诊页通过 `/api/consultations/events` 建立 WebSocket，首帧发送 JWT，只接收状态通知；消息仍通过鉴权 HTTP 接口读写。断线自动重连，离线时每 20 秒刷新一次。通知只在单个后端进程内分发，多进程部署需共享消息通道。
+未读数保存在数据库中对应的消息状态上，打开可见会话后按消息 ID 确认，不代表对方实际阅读。升级时已结束的历史问诊不计未读。
+
 > 视觉方向见 `frontend/src/styles/theme.css` 顶部说明：深钢蓝主色、卡片去阴影、圆角收到 6px，
 > 全局只保留两处装饰——风险等级用印章、药名用药袋标签。其余页面不再加装饰。
 
 ## 接口一览
 
-全部接口在 <http://localhost:8000/docs> 可交互调试。
+HTTP 接口在 <http://localhost:8000/docs> 可交互调试。
 
 | 分组 | 接口 | 说明 |
 |---|---|---|
 | 认证 | `POST /auth/register` · `POST /auth/login` · `GET /auth/me` · `PATCH /auth/me/population-tags` | JWT + bcrypt；支持普通用户与医生账号，医生注册需填写所属医院 |
 | 医生问诊 | `POST/GET /consultations` · `POST /consultations/{id}/accept` · `GET/POST /consultations/{id}/messages` · `POST /consultations/{id}/close` | 患者发起，医生接诊后双方交流；接口按账号角色与问诊参与者授权 |
+| 问诊更新 | `WS /consultations/events` · `GET /consultations/{id}/messages?after=N` · `POST /consultations/{id}/read?through=N` | 实时通知、增量消息与未读状态 |
 | 问答 | `POST /ask` · `POST /ask/reload-index` | 六步流水线；图谱变更后重建实体链接索引 |
 | 会话 | `POST/GET /conversations` · `GET/POST /conversations/{id}/messages` | L7；每轮落库 `rewritten_query / cypher / evidence` |
 | 检索 | `GET /drugs/search` · `GET /query/diseases` · `GET /query/disease-drugs` · `GET /query/interaction` | 药名精确/前缀/拼音与别名检索（返回总数、是否截断和匹配依据）、疾病查药、两药相互作用 |
@@ -494,7 +500,7 @@ $PY = ".\backend\.venv\Scripts\python.exe"
 | `backend/scripts/query_selftest.py` | 查询三接口：药名前缀、疾病查药、两药相互作用 |
 | `backend/scripts/graph_selftest.py` | 图谱浏览：实体检索、邻域子图、最短路径（含超时分支） |
 | `backend/scripts/l9_ask_selftest.py` | `/ask` 端到端：拒答、澄清、多轮、证据落库 |
-| `backend/scripts/consultation_selftest.py` | 医生问诊：角色、患者/医生隔离、并发接诊、状态与消息权限（26 项） |
+| `backend/scripts/consultation_selftest.py` | 医生问诊：参与者隔离、并发接诊、未读游标、实时事件与鉴权（54 项） |
 | `backend/scripts/quality_selftest.py` | 质量接口与看板数据（15/15） |
 | `backend/scripts/bench_latency.py` | 各接口耗时 → `docs/性能测量报告.md` |
 | `scripts/verify_l4.py` | L4：重算已发布的每个数字 + 断言 16 条 + 核对产物零漂移（全离线） |

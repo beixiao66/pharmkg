@@ -182,6 +182,7 @@ class ConsultationMessage(Base):
         BigInteger, ForeignKey("consultation.id", ondelete="CASCADE"), nullable=False)
     sender_id: Mapped[int] = mapped_column(
         BigInteger, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False)
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     content: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False)
