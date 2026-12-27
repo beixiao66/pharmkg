@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from app.ask_errors import ask_failure
 
 from app.deps import get_current_user
 from app.models import AppUser
@@ -48,10 +49,9 @@ def ask(body: AskRequest,
             history=[(h.question, h.answer) for h in (body.history or [])],
             do_rewrite=body.do_rewrite,
         )
-    except RuntimeError as exc:            # LLM 未配置
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                            detail=str(exc)) from exc
     except Exception as exc:  # noqa: BLE001
+        if failure := ask_failure(exc):
+            raise failure from exc
         # ⚠️ 不把堆栈抛给前端，但要留日志——否则线上出错只剩一句"服务端出错"
         log.exception("L5 问答失败")
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,

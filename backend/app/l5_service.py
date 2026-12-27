@@ -59,7 +59,7 @@ def _llm_client(st):
         from openai import OpenAI
         _client = OpenAI(api_key=st.dashscope_api_key,
                          base_url=st.dashscope_base_url,
-                         timeout=60.0, max_retries=3)
+                         timeout=15.0, max_retries=0)
     return _client
 
 

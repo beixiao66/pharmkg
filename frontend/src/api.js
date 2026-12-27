@@ -2,6 +2,7 @@ import axios from 'axios'
 
 // 走 Vite 的 /api 代理（见 vite.config.js），所以这里不写后端地址
 const api = axios.create({ baseURL: '/api', timeout: 20000 })
+export const ASK_TIMEOUT_MS = 90000
 
 // 每个请求自动带上 JWT；没有令牌就不带（登录/注册本来也不需要）
 api.interceptors.request.use((cfg) => {
@@ -57,10 +58,15 @@ const TYPE_CN = {
  *    **那个兜底对开发方便、对用户是灾难**；兜底必须换成人话。
  */
 export function humanizeError(err) {
-  // ① 根本没拿到响应 → 多半是后端没开或代理没通。
-  //    这条必须说清"去开后端"，否则用户只看到 Network Error、不知道下一步干什么。
   if (!err?.response) {
-    return '连不上后端服务。请确认后端已在 8000 端口运行（见 frontend/README.md）。'
+    if (err?.code === 'ETIMEDOUT' || err?.code === 'ECONNABORTED') {
+      return '等待响应超时，服务可能仍在处理。请稍后重试。'
+    }
+    if (axios.isCancel(err)) return '请求已取消。'
+    if (err?.code === 'ERR_NETWORK' || err?.request) {
+      return '网络连接异常，未收到服务响应。请检查网络连接后重试。'
+    }
+    return '页面处理异常，请刷新后重试。'
   }
 
   const { status, data } = err.response
@@ -88,6 +94,7 @@ export function humanizeError(err) {
   if (status === 403) return '没有权限做这个操作。'
   if (status === 404) return '没有找到要操作的对象。'
   if (status === 409) return '这条记录已经存在了。'
+  if (status === 504) return '服务响应超时，请稍后重试。'
   if (status >= 500) return `服务端出错了（HTTP ${status}），请稍后再试。`
   return `请求失败（HTTP ${status}）。`
 }

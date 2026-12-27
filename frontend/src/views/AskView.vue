@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import api, { humanizeError } from '../api'
+import api, { ASK_TIMEOUT_MS, humanizeError } from '../api'
 import { isDirected, levelLabel, typeLabel } from '../labels'
 import EvidenceGraph from '../components/EvidenceGraph.vue'
 import DrugChoices from '../components/DrugChoices.vue'
@@ -161,7 +161,7 @@ async function askQuestion(raw, confirmed = false) {
     //    查询失败(500) 而报错，用户必须看到原因，否则就是"点了没反应"。
     const { data } = await api.post('/ask', {
       question: text, history: confirmed ? [] : history.value,
-    })
+    }, { timeout: ASK_TIMEOUT_MS })
     turns.value.push({ question: text, answer: data.answer, meta: data })
     if (q.value.trim() === text) q.value = ''
     pinned.value = null      // 新问题 → 右栏跟到最新一轮
