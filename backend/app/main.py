@@ -28,6 +28,7 @@ from app.routers import conversations as conversations_router
 from app.routers import consultations as consultations_router
 from app.routers import graph_browse as graph_router
 from app.routers import medicine_box as medicine_box_router
+from app.routers import medication_records as medication_records_router
 from app.routers import quality as quality_router
 from app.routers import query as query_router
 
@@ -63,6 +64,7 @@ app.include_router(auth_router.router)
 app.include_router(conversations_router.router)
 app.include_router(consultations_router.router)
 app.include_router(medicine_box_router.router)
+app.include_router(medication_records_router.router)
 app.include_router(ask_router.router)
 app.include_router(quality_router.router)
 app.include_router(query_router.router)

@@ -122,7 +122,8 @@ class Message(Base):
     )
 
 
-__all__ = ["AppUser", "Conversation", "Message", "MedicineBox"]
+__all__ = ["AppUser", "Conversation", "Message", "MedicineBox",
+           "Consultation", "ConsultationMessage", "MedicationRecord"]
 
 
 class MedicineBox(Base):
@@ -189,4 +190,29 @@ class ConsultationMessage(Base):
 
     __table_args__ = (
         Index("ix_consultation_message_order", "consultation_id", "id"),
+    )
+
+
+class MedicationRecord(Base):
+    """用户主动登记的服药记录。
+
+    药物 id 与名称是登记时的快照：之后从药箱移除药物，也不应抹掉历史记录。
+    记录只表示用户填报过，不代表实际服药行为或临床依从性。
+    """
+
+    __tablename__ = "medication_record"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    user_id: Mapped[int] = mapped_column(
+        BigInteger, ForeignKey("app_user.id", ondelete="CASCADE"), nullable=False)
+    drug_id: Mapped[str] = mapped_column(String(160), nullable=False)
+    drug_name_snapshot: Mapped[str] = mapped_column(String(160), nullable=False)
+    taken_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    dosage: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    note: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    __table_args__ = (
+        Index("ix_medication_record_user_taken", "user_id", "taken_at"),
     )

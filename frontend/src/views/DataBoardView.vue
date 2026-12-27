@@ -1,12 +1,58 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import api, { humanizeError } from '../api'
 import { levelLabel } from '../labels'
 
 const box = ref([])
 const risk = ref(null)
 const busy = ref(false)
+const records = ref([])
+const recordsTotal = ref(0)
+const todayCount = ref(0)
+const loadingRecords = ref(false)
+const savingRecord = ref(false)
+const recordForm = ref({
+  drug_id: '', date: localDateValue(), time: localTimeValue(), dosage: '', note: '',
+})
+let recordsRequest = 0
+
+function pad(value) {
+  return String(value).padStart(2, '0')
+}
+
+function localDateValue(date = new Date()) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+function localTimeValue(date = new Date()) {
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function localDayBounds() {
+  const now = new Date()
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1)
+  return { start: start.toISOString(), end: end.toISOString() }
+}
+
+function disableFutureDate(date) {
+  const endOfToday = new Date()
+  endOfToday.setHours(23, 59, 59, 999)
+  return date.getTime() > endOfToday.getTime()
+}
+
+function formatTakenAt(value) {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return value || '—'
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + ` ${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
+
+function syncSelectedDrug() {
+  if (box.value.some((item) => item.drug_id === recordForm.value.drug_id)) return
+  recordForm.value.drug_id = box.value[0]?.drug_id || ''
+}
 
 const summary = computed(() => {
   const pairs = risk.value?.pairs || []
@@ -48,6 +94,7 @@ async function load() {
     ])
     box.value = boxResponse.data
     risk.value = riskResponse.data
+    syncSelectedDrug()
   } catch (error) {
     ElMessage.error('加载个人用药摘要失败：' + humanizeError(error))
   } finally {
@@ -55,30 +102,116 @@ async function load() {
   }
 }
 
-onMounted(load)
+async function loadRecords() {
+  const request = ++recordsRequest
+  loadingRecords.value = true
+  try {
+    const { start, end } = localDayBounds()
+    const [todayResponse, recentResponse] = await Promise.all([
+      api.get('/medication-records', { params: { start, end, limit: 1 } }),
+      api.get('/medication-records', { params: { limit: 20 } }),
+    ])
+    if (request !== recordsRequest) return
+    todayCount.value = todayResponse.data.total || 0
+    records.value = recentResponse.data.items || []
+    recordsTotal.value = recentResponse.data.total || 0
+  } catch (error) {
+    if (request === recordsRequest) {
+      ElMessage.error('加载服药记录失败：' + humanizeError(error))
+    }
+  } finally {
+    if (request === recordsRequest) loadingRecords.value = false
+  }
+}
+
+async function addRecord() {
+  if (savingRecord.value) return
+  if (!recordForm.value.drug_id) {
+    ElMessage.warning('请先到“我的药箱”添加药物')
+    return
+  }
+  if (!recordForm.value.date || !recordForm.value.time) {
+    ElMessage.warning('请选择服药日期和时间')
+    return
+  }
+  const takenAt = new Date(`${recordForm.value.date}T${recordForm.value.time}:00`)
+  if (Number.isNaN(takenAt.getTime())) {
+    ElMessage.warning('服药日期或时间格式不正确')
+    return
+  }
+  if (takenAt.getTime() > Date.now()) {
+    ElMessage.warning('服药时间不能晚于当前时间')
+    return
+  }
+  savingRecord.value = true
+  try {
+    await api.post('/medication-records', {
+      drug_id: recordForm.value.drug_id,
+      taken_at: takenAt.toISOString(),
+      dosage: recordForm.value.dosage.trim() || null,
+      note: recordForm.value.note.trim() || null,
+    })
+    recordForm.value.dosage = ''
+    recordForm.value.note = ''
+    ElMessage.success('已记录服药信息')
+    await loadRecords()
+  } catch (error) {
+    ElMessage.error('登记服药记录失败：' + humanizeError(error))
+  } finally {
+    savingRecord.value = false
+  }
+}
+
+async function removeRecord(item) {
+  try {
+    await ElMessageBox.confirm(
+      `确定删除 ${item.drug_name} 在 ${formatTakenAt(item.taken_at)} 的记录吗？`,
+      '删除服药记录',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await api.delete(`/medication-records/${item.id}`)
+    ElMessage.success('记录已删除')
+    await loadRecords()
+  } catch (error) {
+    ElMessage.error('删除服药记录失败：' + humanizeError(error))
+  }
+}
+
+onMounted(() => {
+  load()
+  loadRecords()
+})
 </script>
 
 <template>
-  <div v-loading="busy">
+  <div>
     <header class="ph-page">
       <h1>我的用药看板</h1>
-      <p>查看个人药箱中的药物组合与知识图谱提醒。</p>
+      <p>查看个人药箱中的药物组合与知识图谱提醒，并记录已服用的药物。</p>
     </header>
 
-    <el-row :gutter="14" class="board-kpis">
-      <el-col :xs="12" :sm="6"><el-card shadow="never">
+    <div class="board-kpis" v-loading="busy">
+      <el-card shadow="never">
         <b>{{ summary.drugs }}</b><span>药箱药物</span>
-      </el-card></el-col>
-      <el-col :xs="12" :sm="6"><el-card shadow="never">
+      </el-card>
+      <el-card shadow="never">
         <b>{{ summary.major }}</b><span>高风险组合</span>
-      </el-card></el-col>
-      <el-col :xs="12" :sm="6"><el-card shadow="never">
+      </el-card>
+      <el-card shadow="never">
         <b>{{ summary.moderate }}</b><span>中等风险组合</span>
-      </el-card></el-col>
-      <el-col :xs="12" :sm="6"><el-card shadow="never">
+      </el-card>
+      <el-card shadow="never">
         <b>{{ summary.unrecorded }}</b><span>图谱未收录组合</span>
-      </el-card></el-col>
-    </el-row>
+      </el-card>
+      <el-card shadow="never">
+        <b>{{ todayCount }}</b><span>今日已记录服药</span>
+        <small>仅统计主动登记</small>
+      </el-card>
+    </div>
 
     <el-card shadow="never" class="board-section">
       <template #header>我的药箱</template>
@@ -88,6 +221,77 @@ onMounted(load)
           {{ item.drug_name }}
         </span>
       </div>
+    </el-card>
+
+    <el-card shadow="never" class="board-section">
+      <template #header>
+        <div class="board-card-head">
+          <span>个人服药记录</span>
+          <small v-if="recordsTotal" class="ph-muted">共 {{ recordsTotal }} 条</small>
+        </div>
+      </template>
+      <form class="record-form" @submit.prevent="addRecord">
+        <div class="record-grid">
+          <div class="record-field">
+            <span>药物（来自药箱）</span>
+            <el-select v-model="recordForm.drug_id" filterable :disabled="!box.length"
+                       placeholder="请先添加药箱药物">
+              <el-option v-for="item in box" :key="item.drug_id"
+                         :label="item.drug_name" :value="item.drug_id" />
+            </el-select>
+          </div>
+          <div class="record-field">
+            <span>服药日期</span>
+            <el-date-picker v-model="recordForm.date" type="date" value-format="YYYY-MM-DD"
+                            format="YYYY-MM-DD" :clearable="false"
+                            :disabled-date="disableFutureDate" placeholder="选择日期" />
+          </div>
+          <div class="record-field">
+            <span>服药时间</span>
+            <el-time-picker v-model="recordForm.time" value-format="HH:mm"
+                            format="HH:mm" :clearable="false" placeholder="选择时间" />
+          </div>
+          <div class="record-field">
+            <span>剂量（选填）</span>
+            <el-input v-model="recordForm.dosage" maxlength="120"
+                      placeholder="如：1 片 / 5 mg" />
+          </div>
+          <div class="record-field record-field--wide">
+            <span>备注（选填）</span>
+            <el-input v-model="recordForm.note" maxlength="500"
+                      placeholder="如：饭后服用、漏服补记" />
+          </div>
+        </div>
+        <div class="record-actions">
+          <span v-if="!box.length" class="ph-muted">药箱为空，请先到“我的药箱”添加药物后再记录。</span>
+          <el-button type="primary" native-type="submit" :loading="savingRecord"
+                     :disabled="!box.length">记录服药</el-button>
+        </div>
+      </form>
+      <el-table v-loading="loadingRecords" :data="records" size="small"
+                empty-text="还没有服药记录">
+        <el-table-column label="服药时间" min-width="145">
+          <template #default="{ row }">{{ formatTakenAt(row.taken_at) }}</template>
+        </el-table-column>
+        <el-table-column prop="drug_name" label="药物" min-width="130" />
+        <el-table-column label="剂量" min-width="100">
+          <template #default="{ row }">{{ row.dosage || '未填写' }}</template>
+        </el-table-column>
+        <el-table-column label="备注" min-width="170">
+          <template #default="{ row }">{{ row.note || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="76" align="right">
+          <template #default="{ row }">
+            <el-button link type="danger" @click="removeRecord(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
+      <p v-if="recordsTotal > records.length" class="ph-muted record-more">
+        仅显示最近 {{ records.length }} 条，共 {{ recordsTotal }} 条记录。
+      </p>
+      <p class="ph-hint record-note">
+        这里只保存你主动填写的服药登记，用于个人回顾；不能证明实际服药，也不构成依从性评估或医疗建议。
+      </p>
     </el-card>
 
     <el-card shadow="never" class="board-section">
@@ -111,11 +315,44 @@ onMounted(load)
 </template>
 
 <style scoped>
-.board-kpis { margin-bottom: 14px; }
+.board-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 14px;
+  margin-bottom: 14px;
+}
 .board-kpis .el-card { height: 100%; }
 .board-kpis b { display: block; font-size: 26px; color: var(--ph-ink); }
 .board-kpis span { display: block; margin-top: 5px; color: var(--ph-muted); font-size: 13px; }
+.board-kpis small { display: block; margin-top: 2px; color: var(--ph-ink-3); font-size: 11px; }
 .board-section { margin-bottom: 14px; }
 .board-drugs { display: flex; flex-wrap: wrap; gap: 8px; }
+.board-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.record-form { margin-bottom: 16px; }
+.record-grid {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(130px, 1fr) minmax(110px, .8fr) minmax(150px, 1.2fr);
+  gap: 12px;
+}
+.record-field { display: flex; flex-direction: column; gap: 5px; min-width: 0; }
+.record-field > span { color: var(--ph-ink-2); font-size: 12px; }
+.record-field--wide { grid-column: 1 / -1; }
+.record-field :deep(.el-select),
+.record-field :deep(.el-date-editor),
+.record-field :deep(.el-input) { width: 100%; }
+.record-actions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 12px;
+  margin-top: 12px; min-height: 32px;
+}
+.record-actions .ph-muted { margin-right: auto; }
+.record-more { margin: 8px 0 0; }
+.record-note { margin-top: 12px; }
 .board-disclaimer { margin: 8px 2px; }
+@media (max-width: 900px) {
+  .record-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .record-grid { grid-template-columns: 1fr; }
+  .record-actions { flex-wrap: wrap; }
+}
 </style>

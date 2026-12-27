@@ -10,10 +10,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
 class OrmResponse(BaseModel):
@@ -243,6 +243,44 @@ class MedicineBoxRisk(BaseModel):
     allergy_history: list[str]
     disclaimer: str
     attribution: str
+
+
+# ---------------------------------------------------------------- 个人服药记录
+
+class MedicationRecordCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    drug_id: str = Field(min_length=1, max_length=160)
+    taken_at: datetime
+    dosage: str | None = Field(default=None, max_length=120)
+    note: str | None = Field(default=None, max_length=500)
+
+    @field_validator("taken_at")
+    @classmethod
+    def normalize_taken_at(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("服药时间必须包含时区")
+        return value.astimezone(timezone.utc)
+
+    @field_validator("dosage", "note")
+    @classmethod
+    def blank_to_none(cls, value: str | None) -> str | None:
+        return value or None
+
+
+class MedicationRecordResponse(OrmResponse):
+    id: int
+    drug_id: str
+    drug_name: str
+    taken_at: datetime
+    dosage: str | None = None
+    note: str | None = None
+    created_at: datetime
+
+
+class MedicationRecordList(BaseModel):
+    items: list[MedicationRecordResponse]
+    total: int
 
 
 # ---------------------------------------------------------------- 问答（L5）

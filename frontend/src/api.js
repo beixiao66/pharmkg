@@ -29,6 +29,7 @@ api.interceptors.response.use(
 const FIELD_CN = {
   username: '用户名', password: '密码', tags: '人群标签',
   drug_id: '药物', content: '内容', title: '标题',
+  taken_at: '服药时间', dosage: '剂量', note: '备注',
   rewritten_query: '改写后的问题', cypher: '查询语句',
   evidence: '证据', role: '角色',
 }
