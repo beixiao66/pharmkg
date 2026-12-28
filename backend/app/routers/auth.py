@@ -2,20 +2,55 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+import hmac
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
+from app.consultation_events import notify
 from app.db import get_db
 from app.deps import get_current_user
-from app.models import AppUser
-from app.schemas import (LoginRequest, RegisterRequest, TokenResponse,
+from app.models import AppUser, PasswordRecoveryCode
+from app.schemas import (LoginRequest, PasswordRecoveryRequest, RegisterRequest, TokenResponse,
                          UserResponse)
-from app.security import create_access_token, hash_password, verify_password
+from app.security import (RECOVERY_MAX_ATTEMPTS, create_access_token, hash_password,
+                          hash_recovery_code, verify_password)
 
 router = APIRouter(prefix="/auth", tags=["认证"])
+
+
+@router.post('/password-recovery', summary='使用管理员发放的一次性找回码重设密码')
+def recover_password(body: PasswordRecoveryRequest, response: Response, db: Session = Depends(get_db)):
+    user = db.execute(select(AppUser).where(AppUser.username == body.username)
+                      .with_for_update()).scalar_one_or_none()
+    now = datetime.now(timezone.utc)
+    recovery = None
+    if user and user.is_active and user.role in ('user', 'doctor'):
+        recovery = db.execute(select(PasswordRecoveryCode).where(
+            PasswordRecoveryCode.user_id == user.id,
+            PasswordRecoveryCode.used_at.is_(None),
+            PasswordRecoveryCode.expires_at > now,
+            PasswordRecoveryCode.attempts < RECOVERY_MAX_ATTEMPTS,
+        ).order_by(PasswordRecoveryCode.id.desc()).with_for_update()).scalars().first()
+    if not recovery or not hmac.compare_digest(recovery.code_hash, hash_recovery_code(body.code)):
+        if recovery:
+            recovery.attempts += 1
+            db.commit()
+        raise HTTPException(400, '找回码无效或已过期，请联系管理员重新核验')
+    recovery.used_at = now
+    db.execute(update(PasswordRecoveryCode).where(
+        PasswordRecoveryCode.user_id == user.id, PasswordRecoveryCode.used_at.is_(None),
+    ).values(used_at=now))
+    user.password_hash = hash_password(body.new_password)
+    user.auth_version += 1
+    db.commit()
+    notify(user.id)
+    response.headers['Cache-Control'] = 'no-store'
+    return {'message': '密码已重设，请使用新密码登录'}
 
 
 def _token_response(user: AppUser) -> TokenResponse:

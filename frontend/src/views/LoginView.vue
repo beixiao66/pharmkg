@@ -21,8 +21,12 @@ const emit = defineEmits(['logged-in'])
 
 //: 'login' | 'register' —— 一个卡片两种模式，而不是两个页面
 const mode = ref('login')
+const resetting = ref(false)
 const username = ref('')
 const password = ref('')
+const recoveryCode = ref('')
+const newPassword = ref('')
+const confirmPassword = ref('')
 const accountRole = ref('user')
 const hospital = ref('')
 const busy = ref(false)
@@ -43,19 +47,68 @@ const uErr = computed(() => {
   return ''
 })
 const pErr = computed(() => {
-  if (!touched.value) return ''
+  if (!touched.value || resetting.value) return ''
   if (password.value.length < 6) return '密码至少 6 个字符'
   return ''
 })
-const canSubmit = computed(() =>
-  username.value.trim().length >= 3 && password.value.length >= 6 &&
-  (mode.value !== 'register' || accountRole.value !== 'doctor' || hospital.value.trim()))
+const codeErr = computed(() => {
+  const value = recoveryCode.value.replace(/[\s-]/g, '').toUpperCase()
+  if (!touched.value || !resetting.value || /^[A-Z0-9]{12}$/.test(value)) return ''
+  return '请输入 12 位字母或数字找回码'
+})
+const newPasswordErr = computed(() => {
+  if (!touched.value || !resetting.value || (newPassword.value.length >= 6 && newPassword.value.length <= 128)) return ''
+  return '新密码需为 6–128 个字符'
+})
+const confirmPasswordErr = computed(() => {
+  if (!touched.value || !resetting.value || confirmPassword.value === newPassword.value) return ''
+  return '两次输入的新密码不一致'
+})
+const canSubmit = computed(() => resetting.value
+  ? username.value.trim().length >= 3
+    && /^[A-Z0-9]{12}$/.test(recoveryCode.value.replace(/[\s-]/g, '').toUpperCase())
+    && newPassword.value.length >= 6 && newPassword.value.length <= 128
+    && confirmPassword.value === newPassword.value
+  : username.value.trim().length >= 3 && password.value.length >= 6 &&
+    (mode.value !== 'register' || accountRole.value !== 'doctor' || hospital.value.trim()))
+
+function openReset() {
+  resetting.value = true
+  touched.value = false
+  password.value = ''
+  recoveryCode.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
+}
+
+function backToLogin() {
+  resetting.value = false
+  touched.value = false
+  recoveryCode.value = ''
+  newPassword.value = ''
+  confirmPassword.value = ''
+}
+
+function switchMode(next) {
+  backToLogin()
+  mode.value = next
+}
 
 async function submit() {
   touched.value = true
   if (!canSubmit.value || busy.value) return
   busy.value = true
   try {
+    if (resetting.value) {
+      await api.post('/auth/password-recovery', {
+        username: username.value.trim(),
+        code: recoveryCode.value.replace(/[\s-]/g, '').toUpperCase(),
+        new_password: newPassword.value,
+      })
+      backToLogin()
+      ElMessage.success('密码已重设，请使用新密码登录')
+      return
+    }
     const path = mode.value === 'login' ? '/auth/login' : '/auth/register'
     const { data } = await api.post(path, {
       username: username.value.trim(), password: password.value,
@@ -124,18 +177,24 @@ async function submit() {
           <button type="button" role="tab"
                   :aria-selected="mode === 'login'"
                   :class="['auth__segBtn', { on: mode === 'login' }]"
-                  data-test="tab-login" @click="mode = 'login'">登录</button>
+                  data-test="tab-login" @click="switchMode('login')">登录</button>
           <button type="button" role="tab"
                   :aria-selected="mode === 'register'"
                   :class="['auth__segBtn', { on: mode === 'register' }]"
-                  data-test="tab-register" @click="mode = 'register'">注册</button>
+                  data-test="tab-register" @click="switchMode('register')">注册</button>
         </div>
 
+        <div v-if="resetting" class="auth__resetHead">
+          <button type="button" class="auth__link auth__back" data-test="back-login" @click="backToLogin">← 返回登录</button>
+          <span class="auth__pill">找回密码</span>
+        </div>
         <h2 class="auth__cardTitle">
-          {{ mode === 'login' ? '欢迎回来' : '创建账号' }}
+          {{ resetting ? '重置密码' : (mode === 'login' ? '欢迎回来' : '创建账号') }}
         </h2>
         <p class="auth__cardSub">
-          {{ mode === 'login'
+          {{ resetting
+            ? '输入注册时使用的用户名，核验后即可设置新密码。'
+            : mode === 'login'
             ? '登录后可以保存药箱与提问历史。'
             : '注册即创建，不需要邮箱验证。' }}
         </p>
@@ -147,14 +206,45 @@ async function submit() {
                     data-test="username" :class="{ 'is-bad': uErr }" />
           <p v-if="uErr" class="auth__err" role="alert">{{ uErr }}</p>
 
+          <template v-if="!resetting">
           <label class="auth__label" for="ph-pass">密码</label>
           <el-input id="ph-pass" v-model="password" size="large" type="password"
-                    show-password placeholder="至少 6 个字符"
+                    show-password placeholder="至少 6 个字符" maxlength="128"
                     autocomplete="current-password"
                     data-test="password" :class="{ 'is-bad': pErr }" />
           <p v-if="pErr" class="auth__err" role="alert">{{ pErr }}</p>
+          <p v-if="mode === 'login'" class="auth__forgot">
+            <button type="button" class="auth__link" data-test="forgot-password" @click="openReset">忘记密码？</button>
+          </p>
+          </template>
 
-          <template v-if="mode === 'register'">
+          <template v-if="resetting">
+            <p class="auth__notice">
+              请联系管理员线下核验账号身份，获取一次性找回码。找回码 15 分钟内有效，使用后即失效。
+            </p>
+            <label class="auth__label" for="ph-recovery">找回码</label>
+            <el-input id="ph-recovery" v-model="recoveryCode" size="large"
+                      placeholder="输入 12 位找回码" maxlength="16"
+                      autocomplete="one-time-code" spellcheck="false"
+                      data-test="recovery-code" :class="{ 'is-bad': codeErr }" />
+            <p v-if="codeErr" class="auth__err" role="alert">{{ codeErr }}</p>
+
+            <label class="auth__label" for="ph-new-pass">新密码</label>
+            <el-input id="ph-new-pass" v-model="newPassword" size="large" type="password"
+                      show-password placeholder="6–128 个字符" maxlength="128"
+                      autocomplete="new-password"
+                      data-test="new-password" :class="{ 'is-bad': newPasswordErr }" />
+            <p v-if="newPasswordErr" class="auth__err" role="alert">{{ newPasswordErr }}</p>
+
+            <label class="auth__label" for="ph-confirm-pass">确认新密码</label>
+            <el-input id="ph-confirm-pass" v-model="confirmPassword" size="large" type="password"
+                      show-password placeholder="再次输入新密码" maxlength="128"
+                      autocomplete="new-password"
+                      data-test="confirm-password" :class="{ 'is-bad': confirmPasswordErr }" />
+            <p v-if="confirmPasswordErr" class="auth__err" role="alert">{{ confirmPasswordErr }}</p>
+          </template>
+
+          <template v-if="mode === 'register' && !resetting">
             <label class="auth__label" for="ph-role">账号类型</label>
             <el-select id="ph-role" v-model="accountRole" size="large" style="width:100%"
                        data-test="account-role">
@@ -171,14 +261,14 @@ async function submit() {
 
           <el-button type="primary" size="large" native-type="submit"
                      class="auth__submit" :loading="busy"
-                     data-test="login">
-            {{ busy ? '处理中…' : (mode === 'login' ? '登录' : '注册并登录') }}
+                     :data-test="resetting ? 'reset-submit' : 'login'">
+            {{ busy ? '处理中…' : (resetting ? '确认重置密码' : (mode === 'login' ? '登录' : '注册并登录')) }}
           </el-button>
 
-          <p class="auth__switch">
+          <p v-if="!resetting" class="auth__switch">
             {{ mode === 'login' ? '还没有账号？' : '已经有账号了？' }}
             <button type="button" class="auth__link" data-test="register"
-                    @click="mode = mode === 'login' ? 'register' : 'login'">
+                    @click="switchMode(mode === 'login' ? 'register' : 'login')">
               {{ mode === 'login' ? '去注册' : '去登录' }}
             </button>
           </p>
@@ -349,6 +439,13 @@ async function submit() {
   height: 44px; /* 触控目标 ≥44px */
   font-weight: 600;
 }
+.auth__forgot { margin: 9px 0 0; text-align: right; font-size: 12px; }
+.auth__forgot .auth__link { font-size: 12px; }
+.auth__resetHead { display: flex; align-items: center; justify-content: space-between; margin: var(--ph-s5) 0 0; }
+.auth__back { font-size: 13px; padding: 0; text-decoration: none; }
+.auth__pill { padding: 4px 9px; border-radius: 999px; background: #eaf0f6; color: #355472; font-size: 11px; }
+.auth__resetHead + .auth__cardTitle { margin-top: var(--ph-s3); }
+.auth__notice { margin: var(--ph-s4) 0 0; padding: 11px 12px; border-radius: 7px; background: #f1f6fb; color: #516b84; font-size: 12px; line-height: 1.65; }
 
 .auth__switch {
   margin: var(--ph-s4) 0 0;

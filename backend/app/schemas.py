@@ -43,6 +43,23 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class PasswordRecoveryRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    username: str = Field(min_length=3, max_length=64)
+    code: str = Field(min_length=12, max_length=12, pattern=r'^[A-Z0-9]{12}$')
+    new_password: str = Field(min_length=6, max_length=128)
+
+    @field_validator('username', mode='before')
+    @classmethod
+    def trim_username(cls, value):
+        return value.strip() if isinstance(value, str) else value
+
+    @field_validator('code', mode='before')
+    @classmethod
+    def normalize_code(cls, value):
+        return ''.join(value.split()).replace('-', '').upper() if isinstance(value, str) else value
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"

@@ -32,7 +32,7 @@ const FIELD_CN = {
   drug_id: '药物', content: '内容', title: '标题',
   taken_at: '服药时间', dosage: '剂量', note: '备注',
   rewritten_query: '改写后的问题', cypher: '查询语句',
-  evidence: '证据', role: '角色',
+  evidence: '证据', role: '角色', code: '找回码', new_password: '新密码',
 }
 
 //: pydantic 的错误类型 → 中文说法。占位符从 ctx 里取。

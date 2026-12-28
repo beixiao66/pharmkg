@@ -1,15 +1,18 @@
+import secrets as secure_random
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.consultation_events import notify
 from app.db import get_db
 from app.deps import require_admin
-from app.models import AdminAudit, AppUser
+from app.models import AdminAudit, AppUser, PasswordRecoveryCode
 from app.operations import overview
+from app.security import RECOVERY_ALPHABET, RECOVERY_TTL_MINUTES, hash_recovery_code
 
 router = APIRouter(prefix='/admin', tags=['平台管理'], dependencies=[Depends(require_admin)])
 
@@ -70,6 +73,32 @@ def activate(user_id: int, body: Activation, db: Session = Depends(get_db),
     db.commit()
     notify(user_id)
     return {'is_active': target.is_active}
+
+
+@router.post('/users/{user_id}/recovery-code')
+def issue_recovery_code(user_id: int, body: Reason, response: Response,
+                        db: Session = Depends(get_db), actor: AppUser = Depends(require_admin)):
+    target = db.get(AppUser, user_id, with_for_update=True)
+    if not target:
+        raise HTTPException(404, '账号不存在')
+    if target.role == 'admin' or actor.id == user_id:
+        raise HTTPException(403, '管理员账号不支持通过此方式找回')
+    if not target.is_active:
+        raise HTTPException(409, '账号已停用，请先启用账号')
+    now = datetime.now(timezone.utc)
+    db.execute(update(PasswordRecoveryCode).where(
+        PasswordRecoveryCode.user_id == user_id, PasswordRecoveryCode.used_at.is_(None),
+    ).values(used_at=now))
+    code = ''.join(secure_random.choice(RECOVERY_ALPHABET) for _ in range(12))
+    expires_at = now + timedelta(minutes=RECOVERY_TTL_MINUTES)
+    db.add(PasswordRecoveryCode(user_id=user_id, code_hash=hash_recovery_code(code),
+                                expires_at=expires_at))
+    audit(db, actor, '发放密码找回码', f'账号 #{user_id}', body.reason)
+    db.commit()
+    response.headers['Cache-Control'] = 'no-store'
+    response.headers['Pragma'] = 'no-cache'
+    return {'username': target.username, 'recovery_code': code,
+            'expires_at': expires_at}
 
 
 @router.get('/audit')

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -27,6 +28,9 @@ from app.config import get_settings
 
 #: bcrypt 的算法标识；显式写出来，换算法时这个字符串要一起改。
 BCRYPT_PREFIX = "$2b$"
+RECOVERY_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
+RECOVERY_TTL_MINUTES = 15
+RECOVERY_MAX_ATTEMPTS = 5
 
 
 def _prehash(password: str) -> bytes:
@@ -55,6 +59,14 @@ def verify_password(password: str, password_hash: str) -> bool:
         return bcrypt.checkpw(_prehash(password), password_hash.encode("ascii"))
     except (ValueError, TypeError):
         return False
+
+
+def hash_recovery_code(code: str) -> str:
+    """高熵找回码与 JWT 密钥做 HMAC；数据库不保存可直接使用的明文。"""
+    settings = get_settings()
+    if not settings.jwt_configured:
+        raise RuntimeError("JWT_SECRET 未设置，无法处理找回码")
+    return hmac.new(settings.jwt_secret.encode('utf-8'), code.encode('ascii'), hashlib.sha256).hexdigest()
 
 
 def create_access_token(user_id: int, username: str, auth_version: int = 0) -> str:

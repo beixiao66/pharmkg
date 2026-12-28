@@ -1,5 +1,5 @@
 <script setup>
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import api, { humanizeError } from '../api'
 import AdminOverview from './AdminOverview.vue'
@@ -59,6 +59,59 @@ async function decide(title, path, body, method = 'post') {
   await load(page.value)
 }
 const dateText = value => new Date(value).toLocaleString('zh-CN', { hour12: false })
+const recoveryOpen = ref(false)
+const issuing = ref(false)
+const recovery = reactive({ username: '', code: '', expires_at: '' })
+const recoveryDisplayText = computed(() => recovery.code.match(/.{1,4}/g)?.join('-') || '')
+
+async function issueRecovery(row) {
+  if (issuing.value) return
+  issuing.value = true
+  try {
+    const { value } = await ElMessageBox.prompt(
+      `请先线下核验「${row.username}」的账号身份。填写核验及发放原因，勿录入密码、完整证件号等敏感信息。`,
+      `发放一次性找回码：${row.username}`,
+      {
+        confirmButtonText: '发放', cancelButtonText: '取消', inputType: 'textarea',
+        inputValidator: text => (text?.trim().length >= 2 && text.trim().length <= 300) || '请输入 2–300 字',
+      },
+    )
+    const { data } = await api.post(`/admin/users/${row.id}/recovery-code`, { reason: value.trim() })
+    Object.assign(recovery, { username: data.username, code: data.recovery_code, expires_at: data.expires_at })
+    recoveryOpen.value = true
+    await load(page.value)
+  } catch (failure) {
+    if (!['cancel', 'close', 'validationFailed'].includes(failure)) ElMessage.error(humanizeError(failure))
+  } finally {
+    issuing.value = false
+  }
+}
+
+function clearRecovery() {
+  Object.assign(recovery, { username: '', code: '', expires_at: '' })
+}
+
+async function copyRecovery() {
+  if (!recovery.code) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(recovery.code)
+    } else {
+      const field = document.createElement('textarea')
+      field.value = recovery.code
+      field.style.position = 'fixed'
+      field.style.opacity = '0'
+      document.body.appendChild(field)
+      field.select()
+      const copied = document.execCommand('copy')
+      field.remove()
+      if (!copied) throw new Error('copy failed')
+    }
+    ElMessage.success('找回码已复制')
+  } catch {
+    ElMessage.warning('浏览器未能自动复制，请手动选中找回码复制')
+  }
+}
 const proposalOpen = ref(false)
 const proposal = reactive({ drug: '', source: '', reason: '', components: [], complete: false })
 const editingId = ref(null)
@@ -159,9 +212,12 @@ async function submitProposal(draft = false) {
             <el-table-column label="角色" width="100"><template #default="{ row }">{{ roles[row.role] }}</template></el-table-column>
             <el-table-column label="所属医院" prop="hospital" min-width="130" />
             <el-table-column label="状态" width="92"><template #default="{ row }"><el-tag :type="row.is_active ? 'success' : 'danger'">{{ row.is_active ? '正常' : '已停用' }}</el-tag></template></el-table-column>
-            <el-table-column label="操作" width="105" fixed="right"><template #default="{ row }">
+            <el-table-column label="操作" width="178" fixed="right"><template #default="{ row }">
               <span v-if="row.role === 'admin'">受保护</span>
-              <el-button v-else link :type="row.is_active ? 'danger' : 'primary'" @click="decide(`${row.is_active ? '停用' : '启用'}账号：${row.username}`, `users/${row.id}/activation`, { active: !row.is_active }, 'patch')">{{ row.is_active ? '停用' : '启用' }}</el-button>
+              <template v-else>
+                <el-button link type="primary" :disabled="!row.is_active || issuing" @click="issueRecovery(row)">发放找回码</el-button>
+                <el-button link :type="row.is_active ? 'danger' : 'primary'" @click="decide(`${row.is_active ? '停用' : '启用'}账号：${row.username}`, `users/${row.id}/activation`, { active: !row.is_active }, 'patch')">{{ row.is_active ? '停用' : '启用' }}</el-button>
+              </template>
             </template></el-table-column>
           </template>
           <template v-if="section === 'doctors'">
@@ -226,6 +282,16 @@ async function submitProposal(draft = false) {
         <div class="dialog-actions"><el-button :loading="proposing" @click="submitProposal(true)">保存草稿</el-button><el-button type="primary" :loading="proposing" @click="submitProposal(false)">{{ editingId ? '提交重新审核' : '提交审核' }}</el-button></div>
       </el-form>
     </el-dialog>
+    <el-dialog v-model="recoveryOpen" title="一次性密码找回码" width="min(480px, 94vw)" :close-on-click-modal="false" @closed="clearRecovery">
+      <p class="recovery-tip">仅用于 <strong>{{ recovery.username }}</strong>。请通过已核验的线下方式交给本人；关闭后不再显示明文，如遗失请联系管理员重新发放。</p>
+      <div class="recovery-code" aria-label="找回码" data-test="recovery-code-value">{{ recoveryDisplayText }}</div>
+      <p class="recovery-expiry">有效期至：{{ dateText(recovery.expires_at) }}。使用一次后立即失效，重设密码会使该账号的旧登录失效。</p>
+      <p class="recovery-tip">找回码等同于临时重置凭证，请勿截图转发、发到群聊或写入工单；管理员操作记录只保存发放原因，不保存找回码。</p>
+      <template #footer>
+        <el-button @click="recoveryOpen = false">我已交付，关闭</el-button>
+        <el-button type="primary" @click="copyRecovery">复制找回码</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -248,6 +314,9 @@ form .el-input, form .el-select { max-width:200px; }
 .component { padding:14px; margin-bottom:12px; border:1px solid var(--ph-line); border-radius:8px; }
 .component__head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
 .dialog-actions, .complete-check { margin-top:16px; }
+.recovery-tip { margin:0 0 14px; line-height:1.75; color:var(--ph-ink-2); }
+.recovery-code { padding:18px 10px; border:1px solid var(--ph-line); border-radius:8px; background:#f1f6fb; color:var(--ph-brand); font:700 clamp(20px, 6vw, 30px)/1.3 ui-monospace, Consolas, monospace; letter-spacing:.06em; text-align:center; user-select:all; overflow-wrap:anywhere; }
+.recovery-expiry { margin:12px 0 14px; font-size:13px; line-height:1.7; color:var(--ph-ink); }
 .component-row { padding:3px 0; }
 .component-row small { display:block; color:var(--ph-ink-2); }
 @media(max-width:800px){ .workspace { grid-template-columns:minmax(0,1fr); gap:12px; padding-top:12px; } nav { display:flex; overflow:auto; } nav button { white-space:nowrap; } main { padding:14px; } }
