@@ -14,7 +14,7 @@ SCRIPTS = Path(__file__).resolve().parents[2] / 'scripts'
 if str(SCRIPTS) not in sys.path:
     sys.path.insert(0, str(SCRIPTS))
 from ddinter_io import load_mapping, load_records  # noqa: E402
-from ingredient_governance import MappingError, sync_approved, validate_mapping  # noqa: E402
+from ingredient_governance import MappingError, sync_approved, validate_formula
 
 log = logging.getLogger('uvicorn.error')
 
@@ -36,7 +36,7 @@ def load_evidence():
 
 def validate_record(row):
     mapping, records = load_evidence()
-    return validate_mapping(row, mapping, records)
+    return validate_formula(row, mapping, records)
 
 
 def write_to_graph(row, *, apply=True):
@@ -72,11 +72,15 @@ def mark_governance_synced(rows):
             sync_status='synced', synced_at=func.now(), sync_error=None))
 
 
-def verified_csv_drugs():
+def baseline_rows():
     import csv
     path = Path(__file__).resolve().parents[2] / 'data' / 'processed' / 'ingredient_review.csv'
     try:
         with path.open(encoding='utf-8-sig', newline='') as source:
-            return {row['drug'].strip() for row in csv.DictReader(source) if row['status'] == 'verified'}
+            return [row for row in csv.DictReader(source) if row['status'] == 'verified']
     except OSError as exc:
         raise EvidenceUnavailable('本地基线成分清单不可读，暂时无法核验') from exc
+
+
+def verified_csv_drugs():
+    return {row['drug'].strip() for row in baseline_rows()}

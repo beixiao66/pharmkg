@@ -1,4 +1,4 @@
-"""受控的单成分审核规则与单药增量同步；候选值不来自自动猜测。"""
+"""按完整处方核验，单药增量同步。"""
 from collections import defaultdict
 from urllib.parse import urlsplit
 import re
@@ -14,15 +14,21 @@ class MappingError(ValueError):
 
 
 def validate_mapping(row, mapping, records):
+    return _component(row, mapping, raw_ingredients(records), False)
+
+
+def _component(row, mapping, observed, compound):
     clean = {}
     for field, limit in LIMITS.items():
         value = row.get(field)
         if not isinstance(value, str) or not value.strip() or len(value.strip()) > limit:
             raise MappingError(f'映射字段缺失或超长：{field}')
         clean[field] = value.strip()
-    if re.search('复方|缓释|控释|注射|滴眼|外用|软膏|吸入|喷雾', clean['drug']):
-        raise MappingError('复方及特殊剂型暂不支持在线单成分映射')
-    if candidate_key(clean['drug']) != candidate_key(clean['ingredient']):
+    if re.search('缓释|控释|注射|滴眼|外用|软膏|吸入|喷雾', clean['drug']):
+        raise MappingError('特殊剂型需线下核验')
+    if not compound and '复方' in clean['drug']:
+        raise MappingError('复方制剂请至少录入两种不同的有效成分')
+    if not compound and candidate_key(clean['drug']) != candidate_key(clean['ingredient']):
         raise MappingError('药名与成分无法对应，请线下复核')
     try:
         source = urlsplit(clean['source'])
@@ -32,14 +38,31 @@ def validate_mapping(row, mapping, records):
         raise MappingError('请提供可追溯的 HTTPS 说明书或证据链接') from exc
     if mapping.get(clean['english'], {}).get('cn_name') != clean['ingredient']:
         raise MappingError('成分中文名与本地 DDInter 英文药名映射不一致')
-    observed = set()
-    for record in records:
-        for key, name in (('DDInterID_A', 'Drug_A'), ('DDInterID_B', 'Drug_B')):
-            if record.get(key) == clean['ddinter_id']:
-                observed.add(record.get(name))
-    if observed != {clean['english']}:
+    if observed.get(clean['ddinter_id']) != {clean['english']}:
         raise MappingError('DDInter 编号与英文成分名未在原始记录中唯一对应')
     return clean
+
+
+def validate_formula(row, mapping, records):
+    parts = row.get('components') or [row]
+    compound = len(parts) > 1
+    if compound and not row.get('complete'):
+        raise MappingError('请对照本制剂说明书核实全部有效成分后再提交')
+    observed = raw_ingredients(records)
+    checked = []
+    for index, part in enumerate(parts, 1):
+        try:
+            clean = _component(dict(part, drug=row['drug'], source=row['source']), mapping, observed, compound)
+        except MappingError as exc:
+            raise MappingError(f'第 {index} 项：{exc}') from exc
+        if any(any(item[key] == clean[key] for key in ('ddinter_id', 'ingredient', 'english')) for item in checked):
+            raise MappingError(f'第 {index} 项与此前成分重复')
+        checked.append(clean)
+    if compound:
+        drug_key = candidate_key(row['drug'].removeprefix('复方'))
+        if not drug_key or not any(candidate_key(item['ingredient']) in drug_key for item in checked):
+            raise MappingError('药名与所列成分无法对应，请线下复核')
+    return checked
 
 
 def raw_ingredients(records):

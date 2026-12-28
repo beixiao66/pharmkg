@@ -96,6 +96,9 @@ class IngredientReview(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     drug: Mapped[str] = mapped_column(String(200), unique=True, nullable=False)
+    components: Mapped[list[dict]] = mapped_column(JSONB, server_default='[]')
+    revision: Mapped[int] = mapped_column(server_default='1')
+    complete: Mapped[bool] = mapped_column(server_default='false')
     ingredient: Mapped[str | None] = mapped_column(String(120))
     english: Mapped[str | None] = mapped_column(String(200))
     ddinter_id: Mapped[str | None] = mapped_column(String(32))

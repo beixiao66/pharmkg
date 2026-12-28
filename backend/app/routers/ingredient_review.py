@@ -2,7 +2,7 @@
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.deps import require_admin
 from app.ingredient_governance import (EvidenceUnavailable, GraphUnavailable, MappingError,
-                                        validate_record, verified_csv_drugs, write_to_graph)
+                                        baseline_rows, validate_record, verified_csv_drugs, write_to_graph)
 from app.models import AppUser, IngredientReview
 from app.routers.admin import Decision, Reason, audit, paged
 
@@ -19,24 +19,35 @@ VIEW = (IngredientReview.id, IngredientReview.drug, IngredientReview.ingredient,
         IngredientReview.ddinter_id, IngredientReview.source, IngredientReview.status, IngredientReview.reason,
         IngredientReview.proposed_by, IngredientReview.reviewed_by, IngredientReview.reviewed_at,
         IngredientReview.sync_status, IngredientReview.synced_at, IngredientReview.sync_error,
-        IngredientReview.created_at)
+        IngredientReview.created_at, IngredientReview.components, IngredientReview.revision, IngredientReview.complete)
 
 
-class Proposal(Reason):
+class Component(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra='forbid')
+    ingredient: str = Field('', max_length=120)
+    english: str = Field('', max_length=200)
+    ddinter_id: str = Field('', max_length=32)
+
+
+class Proposal(Component):
     drug: str = Field(min_length=1, max_length=160)
-    ingredient: str = Field(min_length=1, max_length=120)
-    english: str = Field(min_length=1, max_length=200)
-    ddinter_id: str = Field(min_length=1, max_length=32)
-    source: str = Field(min_length=1, max_length=500)
+    source: str = Field('', max_length=500)
+    components: list[Component] | None = Field(None, max_length=32)
+    reason: str = Field('', max_length=300)
+    status: Literal['draft', 'pending'] = 'pending'
+    complete: StrictBool = False
+    revision: int = Field(1, ge=1)
+
+
+class ReviewDecision(Decision):
+    revision: int = Field(1, ge=1)
 
 
 def as_dict(row):
     return {column.key: getattr(row, column.key) for column in VIEW}
 
 
-def evidence(row):
-    payload = dict(drug=row.drug, ingredient=row.ingredient, english=row.english,
-                   ddinter_id=row.ddinter_id, source=row.source)
+def evidence(payload):
     try:
         return validate_record(payload)
     except EvidenceUnavailable as exc:
@@ -47,8 +58,17 @@ def evidence(row):
 
 @router.get('/ingredients')
 def ingredients(page: int = Query(1, ge=1),
-                status: Literal['pending', 'approved', 'rejected'] | None = None,
+                status: Literal['draft', 'pending', 'approved', 'rejected', 'baseline'] | None = None,
                 db: Session = Depends(get_db)):
+    if status == 'baseline':
+        try:
+            rows = baseline_rows()
+        except EvidenceUnavailable as exc:
+            raise HTTPException(503, str(exc)) from exc
+        items = [dict(id='B'+str(index), drug=item['drug'], status='baseline', source=item['source'],
+                      components=[{key: item[key] for key in Component.model_fields}])
+                 for index, item in enumerate(rows, 1)]
+        return dict(total=len(items), size=15, items=items[(page-1)*15:page*15])
     statement = select(*VIEW)
     if status:
         statement = statement.where(IngredientReview.status == status)
@@ -57,38 +77,69 @@ def ingredients(page: int = Query(1, ge=1),
 
 @router.post('/ingredients')
 def propose(body: Proposal, db: Session = Depends(get_db), actor: AppUser = Depends(require_admin)):
-    clean = evidence(body)
+    return save(body, db, actor)
+
+
+@router.put('/ingredients/{identity}')
+def amend(identity: int, body: Proposal, db: Session = Depends(get_db), actor: AppUser = Depends(require_admin)):
+    row = db.get(IngredientReview, identity, with_for_update=True)
+    if not row:
+        raise HTTPException(404, '成分候选不存在')
+    if row.drug != body.drug or row.status == 'approved' or body.revision != row.revision:
+        raise HTTPException(409, '药品不可更名、已批准或资料已更新，请刷新')
+    return save(body, db, actor, row)
+
+
+def save(body, db, actor, row=None):
+    if body.components is not None and any(getattr(body, key) for key in Component.model_fields):
+        raise HTTPException(422, '请勿混用单项和列表字段')
+    parts = ([part.model_dump() for part in body.components] if body.components is not None
+             else [body.model_dump(include=set(Component.model_fields))])
+    if body.status == 'pending':
+        if not parts or len(body.reason) < 2:
+            raise HTTPException(422, '请补全成分并填写至少两字的登记理由')
+        evidence(dict(drug=body.drug, components=parts, source=body.source, complete=body.complete))
     try:
-        if clean['drug'] in verified_csv_drugs():
+        if body.drug in verified_csv_drugs():
             raise HTTPException(409, '该药品已在本地基线成分清单中')
     except EvidenceUnavailable as exc:
         raise HTTPException(503, str(exc)) from exc
-    if db.scalar(select(IngredientReview.id).where(IngredientReview.drug == clean['drug'])):
-        raise HTTPException(409, '该药品已有审核记录，请查看现有记录')
-    row = IngredientReview(**clean, status='pending', proposed_by=actor.id, reason=body.reason)
-    db.add(row)
-    audit(db, actor, '新增成分候选', f'成分候选：{clean["drug"]}', body.reason)
+    action = '新增成分候选' if row is None else '更新成分候选'
+    if row is None:
+        row = IngredientReview(drug=body.drug)
+        db.add(row)
+    else:
+        row.revision += 1
+    row.components, row.source, row.reason = parts, body.source, body.reason
+    row.proposed_by, row.status = actor.id, body.status
+    row.complete = body.complete
+    row.reviewed_by = row.reviewed_at = None
+    for field in Component.model_fields:
+        setattr(row, field, parts[0][field] if len(parts) == 1 else None)
+    audit(db, actor, '保存成分草稿' if row.status == 'draft' else action,
+          f'成分候选：{row.drug}', body.reason or '暂存资料')
     try:
         db.commit()
     except IntegrityError as exc:
         db.rollback()
-        raise HTTPException(409, '该药品已有审核记录，请刷新') from exc
+        raise HTTPException(409, '该药品已有记录，请在原记录点击「补充资料」') from exc
     return as_dict(row)
 
 
 @router.post('/ingredients/{identity}/review')
-def review(identity: int, body: Decision, db: Session = Depends(get_db),
+def review(identity: int, body: ReviewDecision, db: Session = Depends(get_db),
            actor: AppUser = Depends(require_admin)):
     row = db.get(IngredientReview, identity, with_for_update=True)
     if not row:
         raise HTTPException(404, '成分候选不存在')
-    if row.status != 'pending':
-        raise HTTPException(409, '该候选已审核，请刷新')
+    if row.status != 'pending' or row.revision != body.revision:
+        raise HTTPException(409, '候选状态或版本已变更，请刷新后复核')
     if body.status == 'approved':
         try:
             if row.drug in verified_csv_drugs():
                 raise HTTPException(409, '该药品已在本地基线成分清单中')
-            write_to_graph(evidence(row), apply=False)
+            evidence(as_dict(row))
+            write_to_graph(as_dict(row), apply=False)
         except MappingError as exc:
             raise HTTPException(422, str(exc)) from exc
         except (GraphUnavailable, EvidenceUnavailable) as exc:
@@ -98,6 +149,7 @@ def review(identity: int, body: Decision, db: Session = Depends(get_db),
     else:
         row.status, row.sync_status = 'rejected', 'not_synced'
     row.reason, row.reviewed_by, row.reviewed_at = body.reason, actor.id, func.now()
+    row.revision += 1
     audit(db, actor, '批准成分映射' if body.status == 'approved' else '驳回成分映射',
           f'成分候选 #{identity}：{row.drug}', body.reason)
     db.commit()

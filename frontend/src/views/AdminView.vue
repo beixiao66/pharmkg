@@ -6,9 +6,9 @@ import AdminOverview from './AdminOverview.vue'
 
 defineProps({ username: String })
 defineEmits(['logout'])
-const sections = { overview: '运营概览', users: '账号管理', doctors: '医生审核', ingredients: '成分审核', audit: '操作审计' }
+const sections = { overview: '运营概览', users: '账号管理', doctors: '医生审核', ingredients: '成分与复方', audit: '操作审计' }
 const days = ref(7)
-const statuses = { pending: '待审核', approved: '已通过', rejected: '已驳回' }
+const statuses = { draft: '草稿', pending: '待审核', approved: '已通过', rejected: '已驳回', baseline: '基线已导入' }
 const syncs = { not_synced: '未同步', synced: '已同步', failed: '同步失败' }
 const status = ref('')
 const roles = { user: '普通用户', doctor: '医生', admin: '管理员' }
@@ -60,28 +60,61 @@ async function decide(title, path, body, method = 'post') {
 }
 const dateText = value => new Date(value).toLocaleString('zh-CN', { hour12: false })
 const proposalOpen = ref(false)
-const proposal = reactive({ drug: '', ingredient: '', english: '', ddinter_id: '', source: '', reason: '' })
+const proposal = reactive({ drug: '', source: '', reason: '', components: [], complete: false })
+const editingId = ref(null)
+const revision = ref(1)
 const proposing = ref(false)
+const blankComponent = () => ({ ingredient: '', english: '', ddinter_id: '' })
 function openProposal() {
-  Object.assign(proposal, { drug: '', ingredient: '', english: '', ddinter_id: '', source: '', reason: '' })
+  editingId.value = null
+  revision.value = 1
+  Object.assign(proposal, { drug: '', source: '', reason: '', components: [blankComponent()], complete: false })
   proposalOpen.value = true
 }
-async function submitProposal() {
-  if (Object.values(proposal).some(value => !value.trim())) {
-    ElMessage.warning('请填写全部字段，候选不会根据相似名称自动补全')
+function editProposal(row) {
+  editingId.value = row.id
+  revision.value = row.revision || 1
+  const parts = row.components?.length ? row.components : [blankComponent()]
+  Object.assign(proposal, {
+    drug: row.drug, source: row.source || '', reason: row.reason || '', complete: Boolean(row.complete),
+    components: parts.map(part => ({ ingredient: part.ingredient || '', english: part.english || '', ddinter_id: part.ddinter_id || '' })),
+  })
+  proposalOpen.value = true
+}
+const isMulti = () => proposal.components.length > 1
+const filledComponents = row => (row.components?.length ? row.components : [row]).filter(part => part.ingredient || part.english || part.ddinter_id)
+const canApprove = row => row.status === 'pending' && row.complete && filledComponents(row).length > 0
+    && filledComponents(row).every(part => part.ingredient && part.english && part.ddinter_id) && row.source
+async function submitProposal(draft = false) {
+  if (!proposal.drug.trim()) {
+    ElMessage.warning('请填写图谱药品名称')
     return
   }
-  if (proposal.reason.trim().length < 2) {
-    ElMessage.warning('请填写至少 2 字核验依据')
+  if (isMulti() && proposal.components.length > 32) {
+    ElMessage.warning('单条记录最多 32 个成分')
     return
+  }
+  if (!draft) {
+    if (!proposal.source.trim() || proposal.reason.trim().length < 2 || !proposal.components.length
+      || proposal.components.some(part => Object.values(part).some(value => !value.trim()))) {
+      ElMessage.warning('提交审核需补齐全部成分、证据链接和至少两字理由；未完成可先保存草稿')
+      return
+    }
+    if (isMulti() && !proposal.complete) {
+      ElMessage.warning('请先对照该制剂完整说明书，勾选全部有效成分确认')
+      return
+    }
   }
   proposing.value = true
   try {
-    const data = Object.fromEntries(Object.entries(proposal).map(([key, value]) => [key, value.trim()]))
-    await api.post('/admin/ingredients', data)
-    ElMessage.success('候选已保存，仍需单独批准')
+    const components = proposal.components.map(part => Object.fromEntries(Object.entries(part).map(([key, value]) => [key, value.trim()])))
+    const data = { drug: proposal.drug.trim(), source: proposal.source.trim(), reason: proposal.reason.trim(),
+      components, complete: isMulti() ? proposal.complete : true, status: draft ? 'draft' : 'pending', revision: revision.value }
+    if (editingId.value) await api.put(`/admin/ingredients/${editingId.value}`, data)
+    else await api.post('/admin/ingredients', data)
+    ElMessage.success(draft ? '草稿已保存，不会同步到图谱' : editingId.value ? '资料已更新，请重新审核' : '候选已保存，仍需单独批准')
     proposalOpen.value = false
-    await load(1)
+    await load(page.value)
   } catch (failure) {
     ElMessage.error(humanizeError(failure))
   } finally {
@@ -152,19 +185,23 @@ async function submitProposal() {
           </template>
           <template v-if="section === 'ingredients'">
             <el-table-column label="药品名称" prop="drug" min-width="150" />
-            <el-table-column label="有效成分" prop="ingredient" min-width="110"><template #default="{ row }">{{ row.ingredient || '待核验补充' }}</template></el-table-column>
-            <el-table-column label="英文 / DDInter 编号" min-width="195"><template #default="{ row }">{{ row.english || '—' }}<br>{{ row.ddinter_id || '—' }}</template></el-table-column>
+            <el-table-column label="有效成分（中文 / 英文 / DDInter 编号）" min-width="265"><template #default="{ row }">
+              <div v-for="(part, index) in filledComponents(row)" :key="index" class="component-row"><strong>{{ part.ingredient || '待补充中文名' }}</strong><small>{{ part.english || '待补充英文名' }} · {{ part.ddinter_id || '待补充编号' }}</small></div>
+              <span v-if="!filledComponents(row).length">待补充</span>
+            </template></el-table-column>
             <el-table-column label="核验来源" min-width="170" show-overflow-tooltip><template #default="{ row }">{{ row.source || '缺少来源' }}</template></el-table-column>
-            <el-table-column label="审核" width="90"><template #default="{ row }"><el-tag :type="row.status === 'approved' ? 'success' : row.status === 'rejected' ? 'danger' : 'warning'">{{ statuses[row.status] }}</el-tag></template></el-table-column>
-            <el-table-column label="图谱同步" min-width="140"><template #default="{ row }"><template v-if="row.status === 'approved'"><el-tag :type="row.sync_status === 'synced' ? 'success' : row.sync_status === 'failed' ? 'danger' : 'info'">{{ syncs[row.sync_status] }}</el-tag><span v-if="row.sync_error" class="sync-error" :title="row.sync_error">{{ row.sync_error }}</span></template><span v-else>—</span></template></el-table-column>
+            <el-table-column label="审核" width="96"><template #default="{ row }"><el-tag :type="row.status === 'approved' || row.status === 'baseline' ? 'success' : row.status === 'rejected' ? 'danger' : row.status === 'draft' ? 'info' : 'warning'">{{ statuses[row.status] }}</el-tag></template></el-table-column>
+            <el-table-column label="图谱同步" min-width="140"><template #default="{ row }"><template v-if="row.status === 'approved'"><el-tag :type="row.sync_status === 'synced' ? 'success' : row.sync_status === 'failed' ? 'danger' : 'info'">{{ syncs[row.sync_status] }}</el-tag><span v-if="row.sync_error" class="sync-error" :title="row.sync_error">{{ row.sync_error }}</span></template><span v-else>{{ row.status === 'baseline' ? '已导入' : '—' }}</span></template></el-table-column>
             <el-table-column label="审核意见" prop="reason" min-width="150" />
-            <el-table-column label="操作" fixed="right" width="136"><template #default="{ row }">
-              <template v-if="row.status === 'pending'">
-                <el-button v-if="row.ingredient && row.english && row.ddinter_id && row.source" link type="primary" @click="decide(`批准成分映射：${row.drug}`, `ingredients/${row.id}/review`, { status: 'approved' })">批准</el-button>
-                <el-button link type="danger" @click="decide(`驳回成分候选：${row.drug}`, `ingredients/${row.id}/review`, { status: 'rejected' })">驳回</el-button>
+            <el-table-column label="操作" fixed="right" width="186"><template #default="{ row }">
+              <template v-if="['draft', 'pending', 'rejected'].includes(row.status)">
+                <el-button v-if="canApprove(row)" link type="primary" @click="decide(`批准成分映射：${row.drug}`, `ingredients/${row.id}/review`, { status: 'approved', revision: row.revision })">批准</el-button>
+                <el-button v-if="row.status === 'pending'" link type="danger" @click="decide(`驳回成分候选：${row.drug}`, `ingredients/${row.id}/review`, { status: 'rejected', revision: row.revision })">驳回</el-button>
+                <el-button link type="primary" @click="editProposal(row)">{{ row.status === 'draft' ? '继续填写' : '补充资料' }}</el-button>
               </template>
               <el-button v-else-if="row.status === 'approved' && row.sync_status !== 'synced'" link type="primary" @click="decide(`重试图谱同步：${row.drug}`, `ingredients/${row.id}/sync`, {})">重试同步</el-button>
-              <span v-else-if="row.reviewed_by">管理员 #{{ row.reviewed_by }}</span>
+              <span v-else-if="row.status === 'approved' && row.reviewed_by">管理员 #{{ row.reviewed_by }}</span>
+              <span v-else-if="row.status === 'baseline'">原始基线清单</span>
             </template></el-table-column>
           </template>
           <el-table-column label="时间" width="195"><template #default="{ row }">{{ dateText(row.created_at) }}</template></el-table-column>
@@ -172,16 +209,21 @@ async function submitProposal() {
         <el-pagination v-if="section !== 'overview' && result.total" :current-page="page" :page-size="result.size" :total="result.total" layout="total, prev, pager, next" @current-change="load" />
       </main>
     </div>
-    <el-dialog v-model="proposalOpen" title="登记成分候选" width="min(620px, 94vw)">
-      <p class="dialog-tip">仅登记经人工核验的单一成分证据。保存后不会修改图谱；批准时服务端再次核验，再受控同步。复方制剂不适用。</p>
+    <el-dialog v-model="proposalOpen" :title="editingId ? `补充成分资料：${proposal.drug}` : '登记成分候选'" width="min(760px, 94vw)">
+      <p class="dialog-tip">按具体制剂说明书登记全部有效成分，每个成分填写对应的 DDInter 英文名和编号。草稿不会同步；提交审核及批准时由服务端再次核验。批准前不写入图谱。</p>
       <el-form label-position="top" @submit.prevent="submitProposal">
-        <el-form-item label="图谱药品名称（精确）"><el-input v-model="proposal.drug" maxlength="160" /></el-form-item>
-        <el-form-item label="有效成分中文名"><el-input v-model="proposal.ingredient" maxlength="120" /></el-form-item>
-        <el-form-item label="DDInter 英文成分名"><el-input v-model="proposal.english" maxlength="200" /></el-form-item>
-        <el-form-item label="DDInter 成分编号"><el-input v-model="proposal.ddinter_id" maxlength="32" placeholder="例如 DDInter20" /></el-form-item>
+        <el-form-item label="图谱药品名称（精确，保存后不可更名）"><el-input v-model="proposal.drug" maxlength="160" :disabled="Boolean(editingId)" /></el-form-item>
         <el-form-item label="核验来源（说明书、监管机构或数据库证据的 HTTPS 链接）"><el-input v-model="proposal.source" maxlength="500" /></el-form-item>
+        <div v-for="(part, index) in proposal.components" :key="index" class="component">
+          <div class="component__head"><strong>有效成分 {{ index + 1 }}</strong><el-button v-if="proposal.components.length > 1" link type="danger" @click="proposal.components.splice(index, 1)">移除</el-button></div>
+          <el-form-item label="成分中文名"><el-input v-model="part.ingredient" maxlength="120" /></el-form-item>
+          <el-form-item label="DDInter 英文成分名"><el-input v-model="part.english" maxlength="200" /></el-form-item>
+          <el-form-item label="DDInter 成分编号"><el-input v-model="part.ddinter_id" maxlength="32" placeholder="例如 DDInter20" /></el-form-item>
+        </div>
+        <el-button plain :disabled="proposal.components.length >= 32" @click="proposal.components.push(blankComponent())">添加成分</el-button>
+        <el-checkbox v-if="isMulti()" v-model="proposal.complete" class="complete-check">已对照该具体制剂的完整说明书，以上为全部有效成分</el-checkbox>
         <el-form-item label="登记理由"><el-input v-model="proposal.reason" type="textarea" maxlength="300" show-word-limit /></el-form-item>
-        <el-button type="primary" :loading="proposing" @click="submitProposal">保存为待审核</el-button>
+        <div class="dialog-actions"><el-button :loading="proposing" @click="submitProposal(true)">保存草稿</el-button><el-button type="primary" :loading="proposing" @click="submitProposal(false)">{{ editingId ? '提交重新审核' : '提交审核' }}</el-button></div>
       </el-form>
     </el-dialog>
   </div>
@@ -203,5 +245,10 @@ form .el-input, form .el-select { max-width:200px; }
 .sync-error { display:block; max-width:150px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:12px; color:var(--el-color-danger); }
 .dialog-tip { margin:0 0 16px; line-height:1.7; color:var(--ph-ink-2); }
 .el-dialog .el-form { display:block; }
+.component { padding:14px; margin-bottom:12px; border:1px solid var(--ph-line); border-radius:8px; }
+.component__head { display:flex; justify-content:space-between; align-items:center; margin-bottom:10px; }
+.dialog-actions, .complete-check { margin-top:16px; }
+.component-row { padding:3px 0; }
+.component-row small { display:block; color:var(--ph-ink-2); }
 @media(max-width:800px){ .workspace { grid-template-columns:minmax(0,1fr); gap:12px; padding-top:12px; } nav { display:flex; overflow:auto; } nav button { white-space:nowrap; } main { padding:14px; } }
 </style>

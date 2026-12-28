@@ -248,6 +248,40 @@ class GovernanceTest(unittest.TestCase):
         with self.assertRaises(MappingError):
             sync_approved(Graph(), first, mapping, conflicting)
 
+    def test_h_formula_draft_edit_and_versions(self):
+        drug = '复方试验成分片' + self.suffix
+        draft = dict(drug=drug, status='draft', components=[dict(ingredient='试验成分', english='', ddinter_id='')],
+                     source='暂未查證', reason='', complete=False)
+        response = self.client.post('/admin/ingredients', headers=self.headers, json=draft)
+        self.assertEqual(response.status_code, 200, response.text)
+        row = response.json()
+        self.assertEqual((row['status'], row['revision'], row['complete']), ('draft', 1, False))
+        self.graph.assert_not_called()
+        complete = dict(drug=drug, status='pending', source='https://example.org/formula-label', reason='按本制剂说明书逐项核对',
+                        complete=True, revision=1, components=[
+                            dict(ingredient='试验成分', english='Testine', ddinter_id='DDInter21'),
+                            dict(ingredient='对照成分', english='Otherine', ddinter_id='DDInter22')])
+        invalid = self.client.put(f"/admin/ingredients/{row['id']}", headers=self.headers, json=complete | {'complete': False})
+        self.assertEqual(invalid.status_code, 422)
+        invalid = self.client.put(f"/admin/ingredients/{row['id']}", headers=self.headers,
+                                  json=complete | {'components': complete['components'] + [complete['components'][0]]})
+        self.assertEqual(invalid.status_code, 422)
+        updated = self.client.put(f"/admin/ingredients/{row['id']}", headers=self.headers, json=complete)
+        self.assertEqual(updated.status_code, 200, updated.text)
+        self.assertEqual((updated.json()['status'], updated.json()['revision'], len(updated.json()['components'])), ('pending', 2, 2))
+        self.assertIsNone(updated.json()['ingredient'])
+        review = dict(status='approved', reason='复核两项成分后批准')
+        self.assertEqual(self.client.post(f"/admin/ingredients/{row['id']}/review", headers=self.headers,
+                                          json=review | {'revision': 1}).status_code, 409)
+        self.graph.assert_not_called()
+        approved = self.client.post(f"/admin/ingredients/{row['id']}/review", headers=self.headers,
+                                    json=review | {'revision': 2})
+        self.assertEqual((approved.status_code, approved.json()['status'], approved.json()['revision']), (200, 'approved', 3))
+        self.assertEqual(len(self.graph.call_args.args[0]['components']), 2)
+        self.assertEqual(self.client.put(f"/admin/ingredients/{row['id']}", headers=self.headers,
+                                         json=complete | {'revision': 3}).status_code, 409)
+        self.assertEqual(self.client.post('/admin/ingredients', headers=self.headers, json=complete | {'revision': 1}).status_code, 409)
+
 
 if __name__ == '__main__':
     unittest.main()
