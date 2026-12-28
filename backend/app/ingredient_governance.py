@@ -61,7 +61,8 @@ def write_to_graph(row, *, apply=True):
 def approved_mapping_rows():
     with SessionLocal() as db:
         rows = db.scalars(select(IngredientReview).where(IngredientReview.status == 'approved').order_by(IngredientReview.id)).all()
-        return [dict(drug=row.drug, ingredient=row.ingredient, english=row.english,
+        return [dict(drug=row.drug, components=row.components, complete=row.complete,
+                     ingredient=row.ingredient, english=row.english,
                      ddinter_id=row.ddinter_id, source=row.source, status='verified') for row in rows]
 
 

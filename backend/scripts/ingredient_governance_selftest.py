@@ -44,10 +44,11 @@ class Graph:
         self.drugs, self.conflict = drugs, conflict
         self.edges = [('DDInter21', 'DDInter22', 'Minor')] if conflict else []
         self.links, self.writes = [], []
+        self.formulas = {}
 
     def run(self, query, **params):
         if 'RETURN count(DISTINCT drug) AS total' in query:
-            links = [dict(owner='pharmkg-ingredient-v1', source=source, status='verified', id=identity)
+            links = [dict(owner='pharmkg-ingredient-v1', source=source, status='verified', id=identity, formula=self.formulas.get(drug))
                      for drug, identity, source in self.links if drug == params['drug']]
             return Result(one={'total': self.drugs, 'links': links})
         if 'RETURN ingredient.id AS id' in query:
@@ -59,13 +60,16 @@ class Graph:
         if query.startswith('MERGE (ingredient:Ingredient'):
             if not any(node['id'] == params['id'] for node in self.nodes):
                 self.nodes.append(dict(id=params['id'], name=params['name'], name_en=params['english']))
-        elif 'MERGE (drug)-[:HAS_INGREDIENT' in query:
+        elif 'MERGE (drug)-[link:HAS_INGREDIENT' in query:
             link = (params['drug'], params['id'], params['source'])
             if link not in self.links:
                 self.links.append(link)
+            self.formulas[params['drug']] = params['formula']
+            return Result(one={'total': 1})
         elif 'MERGE (left)-[:INGREDIENT_DDI' in query:
             for pair in params['pairs']:
                 self.edges.append((pair['left'], pair['right'], pair['level']))
+            return Result(one={'total': len(params['pairs'])})
         return Result()
 
 
@@ -281,6 +285,27 @@ class GovernanceTest(unittest.TestCase):
         self.assertEqual(self.client.put(f"/admin/ingredients/{row['id']}", headers=self.headers,
                                          json=complete | {'revision': 3}).status_code, 409)
         self.assertEqual(self.client.post('/admin/ingredients', headers=self.headers, json=complete | {'revision': 1}).status_code, 409)
+
+    def test_formula_transaction_and_rebuild(self):
+        from import_ingredients import prepare
+        formula = dict(drug='复方试验成分片', source='https://example.org/label', complete=True,
+                       status='verified', components=[
+                           dict(ingredient='试验成分', english='Testine', ddinter_id='DDInter21'),
+                           dict(ingredient='对照成分', english='Otherine', ddinter_id='DDInter22')])
+        graph = Graph(nodes=[dict(id='DDInter23', name='第三成分', name_en='Thirdine')])
+        sync_approved(graph, formula, self.mapping, self.records, False)
+        self.assertFalse(graph.writes)
+        for attempt in range(2):
+            sync_approved(graph, formula, self.mapping, self.records)
+            self.assertEqual(len(graph.links), 2)
+            self.assertEqual(len(graph.edges), 3)
+        rows, pairs = prepare([formula], self.mapping, self.records)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual({part['formula'] for part in rows}, {graph.formulas[formula['drug']]})
+        self.assertEqual(pairs, [dict(left='DDInter21', right='DDInter22', level='Major')])
+        graph.links.pop()
+        with self.assertRaises(MappingError):
+            sync_approved(graph, formula, self.mapping, self.records)
 
 
 if __name__ == '__main__':

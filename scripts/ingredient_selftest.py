@@ -39,6 +39,19 @@ class MappingTest(unittest.TestCase):
         self.assertEqual(result['interaction_status'], 'mapping_conflict')
         self.assertFalse(result['levels'])
 
+    def test_compound_cross_ingredient_pair(self):
+        result = resolve_pair(dict(
+            drug_a='复方试验片', drug_b='对照片',
+            direct=[], left_direct=False, right_direct=False,
+            first=[dict(id='1', name='成分甲', formula='1|2'), dict(id='2', name='成分乙', formula='1|2')],
+            second=[dict(id='3', name='成分丙', formula='3')], covered_ids=['1', '2', '3'],
+            indirect=[dict(left='1', right='3', level='Major', source='ddinter'),
+                      dict(left='2', right='3', level='Minor', source='ddinter')]))
+        self.assertEqual(result['interaction_status'], 'graded')
+        self.assertEqual(result['levels'], ['Major', 'Minor'])
+        self.assertEqual(len(result['ingredients']), 3)
+        self.assertIn('复方试验片 → 成分甲（1）、成分乙（2）', result['note'])
+
 
 if __name__ == '__main__':
     unittest.main()

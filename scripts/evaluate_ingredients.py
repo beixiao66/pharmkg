@@ -19,8 +19,10 @@ def evaluate(session):
         expected = Counter((row['drug'], row['ddinter_id'], row['ingredient'], row['english'], row['source'])
                            for row in csv.DictReader(source) if row['status'] == 'verified')
     from app.ingredient_governance import approved_mapping_rows
-    expected.update((row['drug'], row['ddinter_id'], row['ingredient'], row['english'], row['source'])
-                    for row in approved_mapping_rows())
+    for row in approved_mapping_rows():
+        parts = row.get('components') or [row]
+        expected.update((row['drug'], part['ddinter_id'], part['ingredient'], part['english'], row['source'])
+                        for part in parts)
     actual = Counter(tuple(row.values()) for row in session.run('''
         MATCH (drug:Drug)-[link:HAS_INGREDIENT {owner:$owner,status:'verified'}]->(item:Ingredient)
         RETURN drug.name, item.id, item.name, item.name_en, link.source''', owner=OWNER))

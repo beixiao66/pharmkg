@@ -43,12 +43,13 @@ def _component(row, mapping, observed, compound):
     return clean
 
 
-def validate_formula(row, mapping, records):
+def validate_formula(row, mapping, records, *, observed=None):
     parts = row.get('components') or [row]
     compound = len(parts) > 1
     if compound and not row.get('complete'):
         raise MappingError('请对照本制剂说明书核实全部有效成分后再提交')
-    observed = raw_ingredients(records)
+    if observed is None:
+        observed = raw_ingredients(records)
     checked = []
     for index, part in enumerate(parts, 1):
         try:
@@ -60,8 +61,14 @@ def validate_formula(row, mapping, records):
         checked.append(clean)
     if compound:
         drug_key = candidate_key(row['drug'].removeprefix('复方'))
-        if not drug_key or not any(candidate_key(item['ingredient']) in drug_key for item in checked):
+        keys = [candidate_key(item['ingredient']) for item in checked]
+        if not drug_key or not any(key and key in drug_key for key in keys):
             raise MappingError('药名与所列成分无法对应，请线下复核')
+        if '复方' not in row['drug'] and not all(key and key in drug_key for key in keys):
+            raise MappingError('非复方药名与成分列表不一致，请核实具体制剂')
+        formula = '|'.join(sorted(item['ddinter_id'] for item in checked))
+        for item in checked:
+            item['formula'] = formula
     return checked
 
 
@@ -75,8 +82,10 @@ def raw_ingredients(records):
 
 def sync_approved(transaction, row, mapping, records, apply=True):
     """预检和写入共用校验；仅补齐缺失的单药映射和成分相互作用。"""
-    row = validate_mapping(row, mapping, records)
     raw_names = raw_ingredients(records)
+    parts = validate_formula(row, mapping, records, observed=raw_names)
+    targets = {part['ddinter_id'] for part in parts}
+    formula = parts[0].get('formula')
     nodes = transaction.run('''MATCH (ingredient:Ingredient)
         RETURN ingredient.id AS id, coalesce(ingredient.name,'') AS name,
                coalesce(ingredient.name_en,'') AS name_en''').data()
@@ -85,26 +94,30 @@ def sync_approved(transaction, row, mapping, records, apply=True):
         if not node['id'] or node['id'] in known:
             raise MappingError('图谱中存在无编号或重复的 Ingredient 节点')
         known[node['id']] = (node['name'], node['name_en'])
-    target = row['ddinter_id']
-    desired = (row['ingredient'], row['english'])
-    if target in known and known[target] != desired:
-        raise MappingError('图谱中相同 DDInter 编号的成分属性冲突')
-    known[target] = desired
+    for part in parts:
+        target = part['ddinter_id']
+        desired = (part['ingredient'], part['english'])
+        if target in known and known[target] != desired:
+            raise MappingError('图谱中相同 DDInter 编号的成分属性冲突')
+        known[target] = desired
     for identity, (_, english) in known.items():
         if raw_names.get(identity) != {english}:
             raise MappingError(f'成分节点与 DDInter 原始编号或英文名冲突：{identity}')
     drugs = transaction.run('''MATCH (drug:Drug {name:$drug}) WHERE coalesce(drug.quality,'') <> 'junk'
         OPTIONAL MATCH (drug)-[edge:HAS_INGREDIENT]->(item)
-        RETURN count(DISTINCT drug) AS total, collect(edge{.owner,.source,.status,id:item.id}) AS links''',
+        RETURN count(DISTINCT drug) AS total, collect(edge{.owner,.source,.status,.formula,id:item.id}) AS links''',
         drug=row['drug']).single()
     if drugs['total'] != 1:
         raise MappingError('图谱中未唯一找到该非垃圾药品节点')
-    if drugs['links'] and drugs['links'] != [dict(owner=OWNER, source=row['source'], status='verified', id=target)]:
+    links = drugs['links']
+    if links and (len(links) != len(parts) or {link['id'] for link in links} != targets
+                  or any(link['owner'] != OWNER or link['source'] != row['source'] or link['status'] != 'verified'
+                         or link.get('formula') != formula for link in links)):
         raise MappingError('该药品已有其他成分或证据来源，不允许覆盖')
     levels = defaultdict(set)
     for record in records:
         left, right = record['DDInterID_A'], record['DDInterID_B']
-        if left != right and target in (left, right):
+        if left != right and (left in targets or right in targets):
             levels[tuple(sorted((left, right)))].add(record['Level'])
     expected = {}
     for key, values in levels.items():
@@ -119,7 +132,7 @@ def sync_approved(transaction, row, mapping, records, apply=True):
     present = defaultdict(list)
     for edge in edges:
         key = (edge['left'], edge['right'])
-        if target in key:
+        if targets.intersection(key):
             present[key].append(edge['level'])
     for key, values in present.items():
         if len(values) != 1 or expected.get(key) != values[0]:
@@ -129,16 +142,22 @@ def sync_approved(transaction, row, mapping, records, apply=True):
 
     if not apply:
         return row
-    transaction.run('''MERGE (ingredient:Ingredient {id:$id})
-        ON CREATE SET ingredient.name=$name, ingredient.name_en=$english''',
-        id=target, name=row['ingredient'], english=row['english']).consume()
-    transaction.run('''MATCH (drug:Drug {name:$drug}), (ingredient:Ingredient {id:$id})
-        WHERE coalesce(drug.quality,'') <> 'junk'
-        MERGE (drug)-[:HAS_INGREDIENT {owner:$owner, status:'verified', source:$source}]->(ingredient)''',
-        drug=row['drug'], id=target, owner=OWNER, source=row['source']).consume()
+    for part in parts:
+        transaction.run('''MERGE (ingredient:Ingredient {id:$id})
+            ON CREATE SET ingredient.name=$name, ingredient.name_en=$english''',
+            id=part['ddinter_id'], name=part['ingredient'], english=part['english']).consume()
+        written = transaction.run('''MATCH (drug:Drug {name:$drug}), (ingredient:Ingredient {id:$id})
+            WHERE coalesce(drug.quality,'') <> 'junk'
+            MERGE (drug)-[link:HAS_INGREDIENT {owner:$owner, status:'verified', source:$source}]->(ingredient)
+            SET link.formula=$formula RETURN count(link) AS total''',
+            drug=row['drug'], id=part['ddinter_id'], owner=OWNER, source=row['source'], formula=formula).single()
+        if written['total'] != 1:
+            raise MappingError('药品成分写入数量不符，整组回滚')
     if missing:
-        transaction.run('''UNWIND $pairs AS pair
+        written = transaction.run('''UNWIND $pairs AS pair
             MATCH (left:Ingredient {id:pair.left}), (right:Ingredient {id:pair.right})
-            MERGE (left)-[:INGREDIENT_DDI {owner:$owner, source:'ddinter', level:pair.level}]->(right)''',
-            pairs=missing, owner=OWNER).consume()
+            MERGE (left)-[:INGREDIENT_DDI {owner:$owner, source:'ddinter', level:pair.level}]->(right)
+            RETURN count(*) AS total''', pairs=missing, owner=OWNER).single()
+        if written['total'] != len(missing):
+            raise MappingError('成分相互作用写入数量不符，整组回滚')
     return row
