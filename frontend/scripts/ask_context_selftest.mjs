@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { buildHistory, confirmedQuestion } from '../src/askContext.js'
+import { buildHistory, choiceState, confirmedQuestion } from '../src/askContext.js'
 
 const valid = (question, answer) => ({ question, answer, meta: { step: 'ok' } })
 const refused = { question: '讲笑话', answer: '超出范围', meta: { step: '领域拒答' } }
@@ -33,3 +33,23 @@ const second = { start: 6, end: 9, term: '氯沙坦', options: ['氯沙坦钾片
 assert.equal(confirmedQuestion('缬沙坦 + 氯沙坦', [first, second],
   ['缬沙坦氨氯地平片', '氯沙坦钾片']), '缬沙坦氨氯地平片 + 氯沙坦钾片')
 console.log('PASS 候选分组补全 4 项')
+
+const groupMeta = { messageId: 8, rewritten: '氯沙坦 + 非布司他', entities: ['非布司他'], step: '澄清',
+  drug_groups: [group], drug_candidates: [] }
+const pending = { question: '氯沙坦 + 非布司他', answer: '请确认', meta: groupMeta }
+const confirmed = { question: '氯沙坦钾片 + 非布司他', answer: '结果', meta: { step: 'ok' } }
+assert.equal(choiceState([pending], 0), 'groups', '最新未确认问题可选')
+const resolved = { ...pending, meta: { ...groupMeta, restored: true, confirmed_names: ['氯沙坦钾片'] } }
+assert.equal(choiceState([resolved, pending], 1), 'groups', '确认后仍有新歧义时继续提供新选项')
+assert.equal(choiceState([pending, confirmed], 0), 'closed', '被新问题取代的旧选项关闭')
+assert.equal(choiceState([confirmed], 0), null, '普通问答不显示选择状态')
+assert.equal(choiceState([resolved, confirmed], 0), 'confirmed', '刷新后确认成功的卡片只读')
+assert.equal(choiceState([{ question: '旧问', answer: '该药在图谱里对应多个条目', meta: { restored: true } }], 0), 'reload', '旧记录可重新获取候选')
+assert.equal(choiceState([{ ...pending, meta: { ...groupMeta, restored: true, messageId: undefined } }, confirmed], 0), 'closed', '旧待确认记录在新问答后失效')
+assert.deepEqual(buildHistory([pending, confirmed]), [{ question: confirmed.question, answer: confirmed.answer }], '未确认轮次不进入后续上下文')
+const pair = { ...pending, meta: { step: '澄清', drug_candidates: ['甲药', '乙药', '丙药'] } }
+assert.equal(choiceState([pair], 0), 'pair')
+assert.equal(choiceState([pair, pending], 0), 'closed')
+assert.equal(choiceState([resolved], 0), 'confirmed')
+assert.deepEqual(buildHistory([resolved, confirmed, pending]), [])
+console.log('PASS 药品确认状态与上下文 12 项')

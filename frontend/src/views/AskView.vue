@@ -5,7 +5,7 @@ import api, { ASK_TIMEOUT_MS, humanizeError } from '../api'
 import { isDirected, levelLabel, typeLabel } from '../labels'
 import EvidenceGraph from '../components/EvidenceGraph.vue'
 import DrugChoices from '../components/DrugChoices.vue'
-import { buildHistory } from '../askContext'
+import { buildHistory, choiceState } from '../askContext'
 import { summarizeEvidence } from '../evidenceSummary'
 
 //: 一轮一个对象：{question, answer, meta}
@@ -45,6 +45,7 @@ const convId = ref(null)
 const convs = ref([])
 
 const history = computed(() => buildHistory(turns.value))
+const choices = computed(() => turns.value.map((turn, index) => choiceState(turns.value, index)))
 
 async function refreshConversations() {
   try {
@@ -54,11 +55,6 @@ async function refreshConversations() {
   }
 }
 
-/** 把扁平的 messages 还原成 turns。
- *
- * 消息表只持久化了 `rewritten_query / cypher / evidence`，
- * 前端只恢复用户需要的改写与证据图谱。
- */
 async function loadConversation(id) {
   busy.value = true
   turns.value = []
@@ -81,6 +77,8 @@ async function loadConversation(id) {
         if (!last) continue
         last.answer = m.content
         last.meta = {
+          messageId: m.id,
+          confirmed_names: m.confirmed_names,
           rewritten: m.rewritten_query || '',
           ...(m.clarification ? { ...m.clarification, step: '澄清' } : {}),
           evidence: m.evidence,
@@ -125,16 +123,14 @@ onMounted(async () => {
   busy.value = false
 })
 
-/** 落库一轮对话（失败不影响已算出的答案）。 */
-async function persist(text, data) {
-  try {
-    if (!convId.value) {
-      const { data: c } = await api.post('/conversations', { title: '' })
-      convId.value = c.id
-    }
-    await api.post(`/conversations/${convId.value}/messages`,
-                   { role: 'user', content: text })
-    await api.post(`/conversations/${convId.value}/messages`, {
+async function persist(text, data, confirmation) {
+  if (!convId.value) {
+    const { data: conversation } = await api.post('/conversations', { title: '' })
+    convId.value = conversation.id
+  }
+  const { data: saved } = await api.post(`/conversations/${convId.value}/turns`, {
+    question: text, confirmation,
+    reply: {
       role: 'assistant', content: data.answer,
       rewritten_query: data.rewritten, cypher: data.cypher,
       evidence: data.evidence,
@@ -142,28 +138,48 @@ async function persist(text, data) {
         intent: data.intent, entities: data.entities, drug_groups: data.drug_groups || [],
         drug_candidates: data.drug_candidates || [],
       } : null,
-    })
-    await refreshConversations()
-  } catch {
-    // 写库失败不该影响"答案已经算出来"这件事（/ask 与 /conversations 是分开的接口）
-  }
+    },
+  })
+  return saved.id
 }
 
-async function askQuestion(raw, confirmed = false) {
+async function askQuestion(raw, index = null, names = []) {
   const text = String(raw || '').trim()
   if (!text || busy.value) return
-  candidatePick.value = { turn: -1, names: [] }
+  if (index !== null && !['groups', 'pair', 'reload'].includes(choices.value[index])) return
+  const prompt = names.length ? turns.value[index].meta : null
+  const confirmation = prompt?.messageId ? { message_id: prompt.messageId, names } : null
   busy.value = true
   try {
     // ⚠️ 这里**不用**捕获后静默——`/ask` 可能因为 LLM 未配置(503)、索引未建、
     //    查询失败(500) 而报错，用户必须看到原因，否则就是"点了没反应"。
     const { data } = await api.post('/ask', {
-      question: text, history: confirmed ? [] : history.value,
+      question: text, history: index !== null ? [] : history.value,
     }, { timeout: ASK_TIMEOUT_MS })
+    if (prompt && data.step === '执行失败') {
+      ElMessage.error(data.answer || '查询失败，请重试')
+      return
+    }
+    try {
+      data.messageId = await persist(text, data, confirmation)
+    } catch (error) {
+      if (error.response?.status === 409 && confirmation) {
+        ElMessage.warning(humanizeError(error))
+        await loadConversation(convId.value)
+        return
+      }
+      if (confirmation) {
+        ElMessage.error('未能保存确认，请重试：' + humanizeError(error))
+        return
+      }
+      ElMessage.warning('本轮未保存，刷新后可能无法恢复。')
+    }
+    if (prompt) prompt.confirmed_names = names
+    candidatePick.value = { turn: -1, names: [] }
     turns.value.push({ question: text, answer: data.answer, meta: data })
     if (q.value.trim() === text) q.value = ''
     pinned.value = null      // 新问题 → 右栏跟到最新一轮
-    await persist(text, data) // 落库（失败静默，不打断体验）
+    if (data.messageId) await refreshConversations()
   } catch (e) {
     ElMessage.error('提问失败：' + humanizeError(e))
   } finally {
@@ -180,6 +196,7 @@ function isPicked(index, name) {
 }
 
 function toggleCandidate(index, name) {
+  if (busy.value || choices.value[index] !== 'pair') return
   if (candidatePick.value.turn !== index) candidatePick.value = { turn: index, names: [] }
   const names = candidatePick.value.names
   if (names.includes(name)) {
@@ -192,8 +209,7 @@ function toggleCandidate(index, name) {
 function queryPickedPair(index) {
   if (candidatePick.value.turn !== index || candidatePick.value.names.length !== 2) return
   const [first, second] = candidatePick.value.names
-  candidatePick.value = { turn: -1, names: [] }
-  askQuestion(`${first}和${second}能一起吃吗？`, true)
+  askQuestion(`${first}和${second}能一起吃吗？`, index, [first, second])
 }
 
 /** 把 `/ask` 返回的证据（原始图结构）适配成 EvidenceGraph 要的形状。
@@ -314,7 +330,12 @@ const eviSummary = computed(() => {
           <div class="ask__q"><span>{{ t.question }}</span></div>
 
           <div class="ask__a" :class="{ 'is-pinned': eviIdx === i }">
-            <div class="ask__aTop">
+            <div v-if="choices[i] === 'confirmed'" class="ask__confirmed" :data-test="`confirmed-${i}`">
+              已确认：<strong>{{ t.meta.confirmed_names.join('、') }}</strong>
+            </div>
+            <div v-else-if="choices[i] === 'closed'" class="ask__restored">本轮已结束</div>
+            <template v-else>
+            <div v-if="!choices[i]" class="ask__aTop">
               <!-- 章：只从证据边上的 level 推导，推导不出就不盖章 -->
               <span v-if="levelOf(t)" class="ph-stamp" :class="stampClass(levelOf(t))"
                     data-test="answer-level">{{ levelLabel(levelOf(t)) }} {{ levelOf(t) }}</span>
@@ -329,12 +350,12 @@ const eviSummary = computed(() => {
 
             <div class="ask__text" :data-test="`answer-${i}`">{{ t.answer || '…' }}</div>
 
-            <DrugChoices v-if="t.meta?.drug_groups?.length" :meta="t.meta" :busy="busy"
-                         @confirm="askQuestion($event, true)" />
-            <el-button v-else-if="t.meta?.restored && !t.meta.step && t.answer.includes('在图谱里对应多个条目')"
-                       :disabled="busy" size="small" @click="askQuestion(t.question, true)">重新获取候选药品</el-button>
+            <DrugChoices v-if="choices[i] === 'groups'" :meta="t.meta" :busy="busy"
+                         @confirm="askQuestion($event.question, i, $event.names)" />
+            <el-button v-else-if="choices[i] === 'reload'"
+                       :disabled="busy" size="small" @click="askQuestion(t.question, i)">重新获取候选药品</el-button>
 
-            <div v-if="t.meta?.step === '澄清' && t.meta.drug_candidates?.length >= 2"
+            <div v-if="choices[i] === 'pair'"
                  class="ask__candidates">
               <p>
                 选择两种药物
@@ -362,7 +383,7 @@ const eviSummary = computed(() => {
               根据上下文理解为：{{ t.meta.rewritten }}
             </p>
 
-            <p v-if="t.meta?.step === '澄清'" class="ph-hint">等待确认，尚未查询</p>
+            <p v-if="t.meta?.step === '澄清'" class="ph-hint">{{ busy ? '正在处理…' : '等待确认，尚未查询' }}</p>
             <div v-else-if="t.meta && !t.meta.restored" class="ask__tags">
               <span>查询类型：{{ t.meta.intent || '—' }}</span>
               <span v-for="e in t.meta.entities" :key="e">{{ e }}</span>
@@ -376,6 +397,7 @@ const eviSummary = computed(() => {
                class="ph-hint ask__step">
               {{ STEP_HINT[t.meta.step] }}
             </p>
+            </template>
           </div>
         </div>
       </div>
@@ -386,7 +408,8 @@ const eviSummary = computed(() => {
           <span class="ask__eviRound">{{ evi ? `第 ${evi.i + 1} 轮` : '尚无' }}</span>
         </div>
 
-        <p v-if="evi?.t.meta?.step === '澄清'" class="ask__eviEmpty">等待确认查询对象，尚未执行查询。</p>
+        <p v-if="evi && ['closed', 'confirmed'].includes(choices[evi.i])" class="ask__eviEmpty">本轮选择已结束，请查看后续答复。</p>
+        <p v-else-if="evi && choices[evi.i]" class="ask__eviEmpty">{{ busy ? '正在处理…' : '等待确认查询对象，尚未执行查询。' }}</p>
         <p v-else-if="evi?.t.meta?.step === '领域拒答'" class="ask__eviEmpty" data-test="scope-refusal">
           本轮不属于用药问答范围，没有用药结论或依据。请单独提出用药问题。
         </p>
@@ -552,6 +575,7 @@ const eviSummary = computed(() => {
 }
 .ask__rewritten { margin: var(--ph-s2) 0 0; font-size: 12px; color: var(--ph-ink-3); }
 .ask__restored { margin: var(--ph-s2) 0 0; font-size: 12px; color: var(--ph-ink-3); }
+.ask__confirmed { color: var(--ph-brand); font-size: 14px; line-height: 1.7; }
 .ask__candidates {
   display: grid; gap: 8px; justify-items: start;
   margin-top: 12px; padding: 10px 12px;

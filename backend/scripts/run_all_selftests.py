@@ -49,6 +49,7 @@ TESTS: list[tuple[str, str, Path, str]] = [
     ("问答接口 /ask", "scripts/l9_ask_selftest.py", BACKEND_DIR, "ask"),
     ("医生问诊权限与状态", "scripts/consultation_selftest.py", BACKEND_DIR, "consult"),
     ("个人服药记录与看板数据", "scripts/medication_selftest.py", BACKEND_DIR, "med"),
+    ("药品确认一次性与原子保存", "scripts/turn_confirmation_selftest.py", BACKEND_DIR, "confirmation"),
     ("多轮联用追问歧义拦截（离线）", "scripts/dialogue_context_selftest.py", BACKEND_DIR, "dialogue"),
     ("问答领域边界（离线）", "scripts/scope_guard_selftest.py", BACKEND_DIR, "scope"),
     ("图谱质量接口", "scripts/quality_selftest.py", BACKEND_DIR, "quality"),

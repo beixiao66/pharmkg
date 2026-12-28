@@ -146,6 +146,17 @@ class MessageCreate(BaseModel):
     clarification: Clarification | None = None
 
 
+class DrugConfirmation(BaseModel):
+    message_id: int = Field(gt=0)
+    names: list[str] = Field(min_length=1)
+
+
+class TurnCreate(BaseModel):
+    question: str = Field(min_length=1)
+    reply: MessageCreate
+    confirmation: DrugConfirmation | None = None
+
+
 class MessageResponse(OrmResponse):
     id: int
     conversation_id: int
@@ -155,6 +166,7 @@ class MessageResponse(OrmResponse):
     cypher: str | None
     evidence: dict[str, Any] | None
     clarification: Clarification | None = None
+    confirmed_names: list[str] | None = None
     created_at: datetime
 
 

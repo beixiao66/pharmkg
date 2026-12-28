@@ -21,7 +21,8 @@ const question = computed(() => confirmedQuestion(props.meta.rewritten, props.me
       </label>
     </fieldset>
     <span v-if="question">将查询：{{ question }}</span>
-    <el-button type="primary" size="small" :disabled="busy || !question" @click="emit('confirm', question)">
+    <el-button type="primary" size="small" :disabled="busy || !question"
+               @click="emit('confirm', { question, names: [...selection] })">
       {{ meta.intent === '相互作用' ? '确认并查询相互作用' : '确认并继续查询' }}
     </el-button>
   </section>

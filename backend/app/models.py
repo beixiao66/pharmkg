@@ -171,6 +171,10 @@ class Message(Base):
 
     conversation: Mapped[Conversation] = relationship(back_populates="messages")
 
+    @property
+    def confirmed_names(self) -> list[str] | None:
+        return (self.clarification or {}).get('confirmed_names')
+
     __table_args__ = (
         # 取"最近 N 轮"（§6.2 建议 N=3，控制 token）走这条索引。
         Index("ix_message_conv_id", "conversation_id", "id"),

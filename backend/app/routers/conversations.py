@@ -18,8 +18,8 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.deps import get_current_user
 from app.models import AppUser, Conversation, Message
-from app.schemas import (ConversationCreate, ConversationResponse,
-                         MessageCreate, MessageResponse)
+from app.schemas import (Clarification, ConversationCreate, ConversationResponse,
+                         MessageCreate, MessageResponse, TurnCreate)
 
 router = APIRouter(prefix="/conversations", tags=["会话"])
 
@@ -27,11 +27,9 @@ router = APIRouter(prefix="/conversations", tags=["会话"])
 TITLE_CHARS = 20
 
 
-def _get_owned(db: Session, user: AppUser, conv_id: int) -> Conversation:
-    conv = db.execute(
-        select(Conversation).where(Conversation.id == conv_id,
-                                   Conversation.user_id == user.id)
-    ).scalar_one_or_none()
+def _get_owned(db: Session, user: AppUser, conv_id: int, *, lock=False) -> Conversation:
+    statement = select(Conversation).where(Conversation.id == conv_id, Conversation.user_id == user.id)
+    conv = db.scalar(statement.with_for_update() if lock else statement)
     if conv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
                             detail="会话不存在")
@@ -110,8 +108,13 @@ def append_message(conv_id: int, body: MessageCreate,
     ``updated_at`` 必须跟着动：会话列表是**按最近活跃**排的，
     不回写的话用户刚聊过的会话会沉到底下。
     """
-    conv = _get_owned(db, user, conv_id)
+    conv = _get_owned(db, user, conv_id, lock=True)
+    msg = _append(db, conv, body)
+    db.commit()
+    return MessageResponse.model_validate(msg)
 
+
+def _append(db: Session, conv: Conversation, body: MessageCreate) -> Message:
     msg = Message(conversation_id=conv.id, role=body.role, content=body.content,
                   rewritten_query=body.rewritten_query, cypher=body.cypher,
                   evidence=body.evidence,
@@ -124,6 +127,48 @@ def append_message(conv_id: int, body: MessageCreate,
     if body.role == "user" and not conv.title.strip():
         conv.title = body.content.strip()[:TITLE_CHARS]
 
+    conv.updated_at = func.now()
+    return msg
+
+
+def _matches_choice(message: Message, names: list[str], question: str) -> bool:
+    prompt = Clarification.model_validate(message.clarification)
+    if len(set(names)) != len(names) or set(names).intersection(prompt.entities):
+        return False
+    if not prompt.drug_groups:
+        return (len(names) == 2 and set(names).issubset(prompt.drug_candidates)
+                and question == f'{names[0]}和{names[1]}能一起吃吗？')
+    if len(names) != len(prompt.drug_groups):
+        return False
+    text = message.rewritten_query or ''
+    parts = []
+    offset = 0
+    for group, name in zip(prompt.drug_groups, names):
+        if (name not in group.options or not offset <= group.start < group.end <= len(text)
+                or text[group.start:group.end] != group.term):
+            return False
+        parts.extend((text[offset:group.start], name))
+        offset = group.end
+    return ''.join([*parts, text[offset:]]).strip() == question
+
+
+@router.post('/{conv_id}/turns', response_model=MessageResponse, status_code=201,
+             summary='保存一轮问答及其对应的药品确认')
+def append_turn(conv_id: int, body: TurnCreate, user: AppUser = Depends(get_current_user),
+                db: Session = Depends(get_db)) -> MessageResponse:
+    conv = _get_owned(db, user, conv_id, lock=True)
+    if body.reply.role != 'assistant':
+        raise HTTPException(422, '回复必须是助手消息')
+    if choice := body.confirmation:
+        latest = db.scalar(select(Message).where(Message.conversation_id == conv.id)
+                           .order_by(Message.id.desc()).limit(1))
+        if (not latest or latest.id != choice.message_id or latest.role != 'assistant'
+                or not latest.clarification or latest.confirmed_names):
+            raise HTTPException(409, '本轮药品选择已结束，请查看最新对话')
+        if not _matches_choice(latest, choice.names, body.question):
+            raise HTTPException(422, '选择的药品与原问题不符，请重新核对')
+        latest.clarification = {**latest.clarification, 'confirmed_names': choice.names}
+    _append(db, conv, MessageCreate(role='user', content=body.question))
+    reply = _append(db, conv, body.reply)
     db.commit()
-    db.refresh(msg)
-    return MessageResponse.model_validate(msg)
+    return MessageResponse.model_validate(reply)
